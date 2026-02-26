@@ -1,0 +1,2 @@
+-- Placeholder for HUD wiring (coins/level/queue status).
+-- Move this logic into a ScreenGui LocalScript when UI is authored.
