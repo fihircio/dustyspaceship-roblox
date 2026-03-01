@@ -19,6 +19,7 @@ local input = {
     boost = false,
     fire = false,
 }
+local lastRearmRequestAt = -99
 
 local held = {
     W = false,
@@ -60,6 +61,12 @@ UserInputService.InputBegan:Connect(function(io)
     end
 
     if io.KeyCode == Enum.KeyCode.R then
+        local phase = localPlayer:GetAttribute("Phase")
+        local now = os.clock()
+        if phase ~= "InFlight" or (now - lastRearmRequestAt) < 1.2 then
+            return
+        end
+        lastRearmRequestAt = now
         storeActionRemote:FireServer({
             action = "EmergencyRearmPurchase",
         })

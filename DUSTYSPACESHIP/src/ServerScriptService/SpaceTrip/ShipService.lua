@@ -16,6 +16,7 @@ local MONETIZATION = {
     WeaponLicenseGamePassId = 0, -- Set to real gamepass id to enable Robux purchase prompt.
     EmergencyRearmProductId = 0, -- Set to real developer product id to enable Robux purchase prompt.
 }
+local RECEIPT_CACHE_LIMIT = 250
 
 local function clampAxis(value)
     return math.clamp(value, -1, 1)
@@ -100,6 +101,8 @@ function ShipService.new(config)
 
     self.config = config
     self.shipsByPlayer = {}
+    self.characterAddedConnections = {}
+    self.processedReceipts = {}
     self.eventState = {
         Id = "None",
         Label = "Clear Space",
@@ -161,6 +164,28 @@ function ShipService.new(config)
         end
 
         if payload.action == "EmergencyRearmPurchase" then
+            local entry = self.shipsByPlayer[player]
+            if not entry then
+                return
+            end
+
+            local state = entry.state
+            local stats = entry.modules.Stats
+            if state.phase ~= "InFlight" then
+                self:_setDockMessage(entry, "Emergency re-arm is only available during flight.")
+                self:_syncShipAttributes(entry)
+                return
+            end
+
+            local atMaxTier = state.weaponTier >= MAX_WEAPON_TIER
+            local shieldReady = state.shield >= (stats.MaxShield * 0.95)
+            local speedReady = state.speed >= (stats.BaseSpeed * 0.9)
+            if atMaxTier and shieldReady and speedReady then
+                self:_setDockMessage(entry, "Emergency re-arm not needed right now.")
+                self:_syncShipAttributes(entry)
+                return
+            end
+
             local now = os.clock()
             local lastAt = self.lastStorePromptAt[player.UserId] or -99
             if now - lastAt < 2.5 then
@@ -185,6 +210,11 @@ function ShipService.new(config)
     end)
 
     MarketplaceService.ProcessReceipt = function(receiptInfo)
+        local purchaseId = tostring(receiptInfo.PurchaseId or "")
+        if purchaseId ~= "" and self.processedReceipts[purchaseId] then
+            return Enum.ProductPurchaseDecision.PurchaseGranted
+        end
+
         local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
         if not player then
             return Enum.ProductPurchaseDecision.NotProcessedYet
@@ -192,6 +222,28 @@ function ShipService.new(config)
 
         if receiptInfo.ProductId == MONETIZATION.EmergencyRearmProductId then
             self:GrantEmergencyRearm(player)
+            if purchaseId ~= "" then
+                self.processedReceipts[purchaseId] = os.clock()
+            end
+
+            local cacheCount = 0
+            for _ in pairs(self.processedReceipts) do
+                cacheCount += 1
+            end
+            if cacheCount > RECEIPT_CACHE_LIMIT then
+                local oldestId = nil
+                local oldestAt = math.huge
+                for id, at in pairs(self.processedReceipts) do
+                    if at < oldestAt then
+                        oldestAt = at
+                        oldestId = id
+                    end
+                end
+                if oldestId then
+                    self.processedReceipts[oldestId] = nil
+                end
+            end
+
             return Enum.ProductPurchaseDecision.PurchaseGranted
         end
 
@@ -200,14 +252,21 @@ function ShipService.new(config)
     end
 
     Players.PlayerAdded:Connect(function(player)
+        self:_bindCharacterTracking(player)
         self:_spawnShipForPlayer(player)
     end)
 
     Players.PlayerRemoving:Connect(function(player)
+        local conn = self.characterAddedConnections[player]
+        if conn then
+            conn:Disconnect()
+            self.characterAddedConnections[player] = nil
+        end
         self:_despawnShipForPlayer(player)
     end)
 
     for _, player in ipairs(Players:GetPlayers()) do
+        self:_bindCharacterTracking(player)
         self:_spawnShipForPlayer(player)
     end
 
@@ -216,6 +275,55 @@ function ShipService.new(config)
     end)
 
     return self
+end
+
+function ShipService:_bindCharacterTracking(player)
+    local existing = self.characterAddedConnections[player]
+    if existing then
+        existing:Disconnect()
+    end
+
+    self.characterAddedConnections[player] = player.CharacterAdded:Connect(function(character)
+        self:_onCharacterAdded(player, character)
+    end)
+
+    if player.Character then
+        task.defer(function()
+            self:_onCharacterAdded(player, player.Character)
+        end)
+    end
+end
+
+function ShipService:_onCharacterAdded(player, character)
+    task.delay(0.3, function()
+        local entry = self.shipsByPlayer[player]
+        if not entry or not entry.model or not entry.model.PrimaryPart then
+            return
+        end
+
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not rootPart then
+            return
+        end
+
+        if entry.state.phase == "InFlight" then
+            rootPart.CFrame = entry.model.PrimaryPart.CFrame * CFrame.new(0, 6, -8)
+
+            if entry.driverSeat and (entry.driverSeat:IsA("Seat") or entry.driverSeat:IsA("VehicleSeat")) then
+                task.delay(0.12, function()
+                    if humanoid.Parent == character and entry.driverSeat and entry.driverSeat.Parent then
+                        entry.driverSeat:Sit(humanoid)
+                    end
+                end)
+            end
+        else
+            local dockPad = self.dockyard and self.dockyard:FindFirstChild("DockPad")
+            if dockPad and dockPad:IsA("BasePart") then
+                rootPart.CFrame = dockPad.CFrame * CFrame.new(0, 8, 0)
+            end
+        end
+    end)
 end
 
 function ShipService:_ensureDockArea()
