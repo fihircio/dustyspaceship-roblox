@@ -16,6 +16,7 @@ local input = {
     lift = 0,
     brake = false,
     boost = false,
+    fire = false,
 }
 
 local held = {
@@ -27,6 +28,8 @@ local held = {
     E = false,
     Space = false,
     LeftShift = false,
+    F = false,
+    Mouse1 = false,
 }
 
 local function recomputeAxes()
@@ -35,6 +38,7 @@ local function recomputeAxes()
     input.lift = (held.E and 1 or 0) + (held.Q and -1 or 0)
     input.brake = held.Space
     input.boost = held.LeftShift
+    input.fire = held.F or held.Mouse1
 end
 
 local keyMap = {
@@ -46,6 +50,7 @@ local keyMap = {
     [Enum.KeyCode.E] = "E",
     [Enum.KeyCode.Space] = "Space",
     [Enum.KeyCode.LeftShift] = "LeftShift",
+    [Enum.KeyCode.F] = "F",
 }
 
 UserInputService.InputBegan:Connect(function(io)
@@ -54,22 +59,30 @@ UserInputService.InputBegan:Connect(function(io)
     end
 
     local mapped = keyMap[io.KeyCode]
-    if not mapped then
+    if mapped then
+        held[mapped] = true
+        recomputeAxes()
         return
     end
 
-    held[mapped] = true
-    recomputeAxes()
+    if io.UserInputType == Enum.UserInputType.MouseButton1 then
+        held.Mouse1 = true
+        recomputeAxes()
+    end
 end)
 
 UserInputService.InputEnded:Connect(function(io)
     local mapped = keyMap[io.KeyCode]
-    if not mapped then
+    if mapped then
+        held[mapped] = false
+        recomputeAxes()
         return
     end
 
-    held[mapped] = false
-    recomputeAxes()
+    if io.UserInputType == Enum.UserInputType.MouseButton1 then
+        held.Mouse1 = false
+        recomputeAxes()
+    end
 end)
 
 -- Fixed-rate input stream to keep network traffic predictable.

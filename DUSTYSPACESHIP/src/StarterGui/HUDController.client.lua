@@ -505,12 +505,16 @@ RunService.RenderStepped:Connect(function()
     local itemsRequired = ship:GetAttribute("ItemsRequired") or 0
     local launchReady = ship:GetAttribute("LaunchReady") == true
     local dockMessage = ship:GetAttribute("DockMessage") or ""
+    local weaponTier = ship:GetAttribute("WeaponTier") or 0
+    local weaponCoreProgress = ship:GetAttribute("WeaponCoreProgress") or 0
+    local weaponReady = ship:GetAttribute("WeaponReady") == true
     local critical = ship:GetAttribute("Critical") == true
     local stationActive = ship:GetAttribute("BaseStationActive") == true
     local stationDistanceStuds = ship:GetAttribute("BaseStationDistance") or 0
     local stationStatus = ship:GetAttribute("BaseStationStatus") or "No station"
     local stationSuppliesCollected = ship:GetAttribute("BaseStationSuppliesCollected") or 0
     local stationSuppliesNeeded = ship:GetAttribute("BaseStationSuppliesNeeded") or 0
+    local stationThreats = ship:GetAttribute("BaseStationThreats") or 0
 
     local distanceKm = math.max(0, distanceStuds * STUD_TO_KM)
     local checkpointKm = math.max(0, checkpointStuds * STUD_TO_KM)
@@ -524,25 +528,29 @@ RunService.RenderStepped:Connect(function()
     setBar(fuelBar, fuel, maxFuel)
 
     missionText.Text = string.format(
-        "Phase: %s\nPiloting: %s\nParts: %d/%d\nLaunch: %s\nStation Supplies: %d/%d\n%s",
+        "Phase: %s\nPiloting: %s\nParts: %d/%d\nLaunch: %s\nWeapon: T%d (%s) Core %d/2\nStation Supplies: %d/%d\n%s",
         tostring(phase),
         isPiloting and "YES" or "NO",
         math.floor(itemsCollected + 0.5),
         math.floor(itemsRequired + 0.5),
         launchReady and "READY" or "NOT READY",
+        math.floor(weaponTier + 0.5),
+        weaponReady and "ONLINE" or "OFFLINE",
+        math.floor(weaponCoreProgress + 0.5),
         math.floor(stationSuppliesCollected + 0.5),
         math.floor(stationSuppliesNeeded + 0.5),
         tostring(dockMessage)
     )
 
     metaText.Text = string.format(
-        "Distance: %.2f km\nCheckpoint: %.2f km\nBiome: %s\nEvent: %s\nStation: %s (%.2f km)\nStatus: %s\n\nEngine: %s\nHull: %s\nShield: %s\nCargo: %s",
+        "Distance: %.2f km\nCheckpoint: %.2f km\nBiome: %s\nEvent: %s\nStation: %s (%.2f km)\nThreats: %d\nStatus: %s\n\nEngine: %s\nHull: %s\nShield: %s\nCargo: %s",
         distanceKm,
         checkpointKm,
         tostring(biomeId),
         tostring(eventId),
         stationActive and "ACTIVE" or "OFFLINE",
         stationDistanceKm,
+        math.floor(stationThreats + 0.5),
         tostring(stationStatus),
         tostring(moduleEngine),
         tostring(moduleHull),

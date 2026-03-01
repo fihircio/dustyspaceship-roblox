@@ -512,6 +512,7 @@ function ShipService:_spawnShipForPlayer(player)
             lift = 0,
             brake = false,
             boost = false,
+            fire = false,
         },
         state = {
             phase = "Docked",
@@ -534,6 +535,10 @@ function ShipService:_spawnShipForPlayer(player)
             spawnedParts = {},
             repairCollected = 0,
             fuelCollected = 0,
+            weaponTier = 0,
+            weaponCoreProgress = 0,
+            paidWeapon = false,
+            nextShotAt = 0,
         },
     }
 
@@ -572,6 +577,7 @@ function ShipService:_onShipInput(player, payload)
     entry.input.lift = clampAxis(tonumber(payload.lift) or 0)
     entry.input.brake = payload.brake == true
     entry.input.boost = payload.boost == true
+    entry.input.fire = payload.fire == true
 end
 
 function ShipService:_syncShipAttributes(entry)
@@ -601,6 +607,9 @@ function ShipService:_syncShipAttributes(entry)
     model:SetAttribute("ItemsRequired", state.itemsRequired)
     model:SetAttribute("LaunchReady", state.launchReady)
     model:SetAttribute("DockMessage", state.dockMessage)
+    model:SetAttribute("WeaponTier", state.weaponTier)
+    model:SetAttribute("WeaponCoreProgress", state.weaponCoreProgress)
+    model:SetAttribute("WeaponReady", state.weaponTier > 0)
 
     model:SetAttribute("Critical", state.hull <= self.config.CriticalHullThreshold or state.fuel <= self.config.CriticalFuelThreshold)
 
@@ -718,6 +727,52 @@ function ShipService:ApplyExternalDamage(player, damage, speedFactor)
     if speedFactor then
         entry.state.speed = entry.state.speed * speedFactor
     end
+end
+
+function ShipService:GrantWeaponCore(player, amount)
+    local entry = self.shipsByPlayer[player]
+    if not entry then
+        return false
+    end
+
+    local state = entry.state
+    if state.weaponTier >= 3 then
+        return false
+    end
+
+    state.weaponCoreProgress += math.max(1, math.floor(amount or 1))
+
+    local changed = false
+    while state.weaponTier < 3 and state.weaponCoreProgress >= 2 do
+        state.weaponCoreProgress -= 2
+        state.weaponTier += 1
+        changed = true
+    end
+
+    if changed then
+        state.dockMessage = string.format("Weapon tier upgraded to %d.", state.weaponTier)
+    else
+        state.dockMessage = string.format("Weapon core collected (%d/2).", state.weaponCoreProgress)
+    end
+
+    self:_syncShipAttributes(entry)
+    return true
+end
+
+function ShipService:GrantPaidWeaponTier(player)
+    local entry = self.shipsByPlayer[player]
+    if not entry then
+        return false
+    end
+
+    local state = entry.state
+    state.paidWeapon = true
+    if state.weaponTier < 1 then
+        state.weaponTier = 1
+    end
+    state.dockMessage = "Dock weapon license active."
+    self:_syncShipAttributes(entry)
+    return true
 end
 
 function ShipService:_step(dt)
