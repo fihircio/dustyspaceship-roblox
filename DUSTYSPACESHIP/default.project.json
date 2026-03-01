@@ -10,6 +10,9 @@
     },
     "StarterPlayer": {
       "$path": "src/StarterPlayer"
+    },
+    "StarterGui": {
+      "$path": "src/StarterGui"
     }
   }
 }

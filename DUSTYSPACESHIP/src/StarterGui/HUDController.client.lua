@@ -1,0 +1,586 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+local STUD_TO_KM = 0.00028
+
+local hudVisible = true
+
+local function getLocalShipModel()
+    local shipsFolder = workspace:FindFirstChild("Ships")
+    if not shipsFolder then
+        return nil
+    end
+    return shipsFolder:FindFirstChild(string.format("Ship_%d", localPlayer.UserId))
+end
+
+local function createKeyBadge(parent, keyText, actionText, x, y)
+    local row = Instance.new("Frame")
+    row.Name = "Row_" .. keyText
+    row.Size = UDim2.new(0, 260, 0, 28)
+    row.Position = UDim2.new(0, x, 0, y)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+
+    local key = Instance.new("TextLabel")
+    key.Name = "Key"
+    key.Size = UDim2.new(0, 50, 0, 24)
+    key.Position = UDim2.new(0, 0, 0, 2)
+    key.BackgroundColor3 = Color3.fromRGB(30, 49, 78)
+    key.BackgroundTransparency = 0.1
+    key.TextColor3 = Color3.fromRGB(234, 246, 255)
+    key.Text = keyText
+    key.Font = Enum.Font.GothamBold
+    key.TextSize = 14
+    key.Parent = row
+
+    local action = Instance.new("TextLabel")
+    action.Name = "Action"
+    action.Size = UDim2.new(0, 200, 0, 24)
+    action.Position = UDim2.new(0, 58, 0, 2)
+    action.BackgroundTransparency = 1
+    action.TextXAlignment = Enum.TextXAlignment.Left
+    action.TextColor3 = Color3.fromRGB(191, 221, 245)
+    action.Text = actionText
+    action.Font = Enum.Font.Gotham
+    action.TextSize = 14
+    action.Parent = row
+end
+
+local function createBar(parent, name, labelText, color, y)
+    local row = Instance.new("Frame")
+    row.Name = name
+    row.Size = UDim2.new(1, -20, 0, 44)
+    row.Position = UDim2.new(0, 10, 0, y)
+    row.BackgroundTransparency = 1
+    row.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Name = "Label"
+    label.Size = UDim2.new(1, 0, 0, 18)
+    label.Position = UDim2.new(0, 0, 0, 0)
+    label.BackgroundTransparency = 1
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Text = labelText
+    label.TextColor3 = Color3.fromRGB(214, 233, 255)
+    label.Font = Enum.Font.GothamSemibold
+    label.TextSize = 14
+    label.Parent = row
+
+    local track = Instance.new("Frame")
+    track.Name = "Track"
+    track.Size = UDim2.new(1, 0, 0, 18)
+    track.Position = UDim2.new(0, 0, 0, 22)
+    track.BackgroundColor3 = Color3.fromRGB(26, 36, 54)
+    track.BackgroundTransparency = 0.15
+    track.Parent = row
+
+    local fill = Instance.new("Frame")
+    fill.Name = "Fill"
+    fill.Size = UDim2.new(0, 0, 1, 0)
+    fill.BackgroundColor3 = color
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+
+    local value = Instance.new("TextLabel")
+    value.Name = "Value"
+    value.Size = UDim2.new(1, -8, 1, 0)
+    value.Position = UDim2.new(0, 4, 0, 0)
+    value.BackgroundTransparency = 1
+    value.TextXAlignment = Enum.TextXAlignment.Right
+    value.TextColor3 = Color3.fromRGB(235, 245, 255)
+    value.Font = Enum.Font.GothamBold
+    value.TextSize = 13
+    value.Text = "0/0"
+    value.Parent = track
+
+    return row
+end
+
+local function createHud()
+    local existing = playerGui:FindFirstChild("ShipHUD")
+    if existing then
+        return existing
+    end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "ShipHUD"
+    gui.ResetOnSpawn = false
+    gui.Parent = playerGui
+
+    local panel = Instance.new("Frame")
+    panel.Name = "Panel"
+    panel.Size = UDim2.new(0, 900, 0, 320)
+    panel.Position = UDim2.new(0, 14, 0, 14)
+    panel.BackgroundColor3 = Color3.fromRGB(8, 14, 24)
+    panel.BackgroundTransparency = 0.18
+    panel.BorderColor3 = Color3.fromRGB(79, 130, 196)
+    panel.Parent = gui
+
+    local title = Instance.new("TextLabel")
+    title.Name = "Title"
+    title.Size = UDim2.new(0, 240, 0, 32)
+    title.Position = UDim2.new(0, 16, 0, 8)
+    title.BackgroundTransparency = 1
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Text = "SHIP COMMAND"
+    title.TextColor3 = Color3.fromRGB(220, 239, 255)
+    title.Font = Enum.Font.GothamBlack
+    title.TextSize = 24
+    title.Parent = panel
+
+    local closeButton = Instance.new("TextButton")
+    closeButton.Name = "CloseButton"
+    closeButton.Size = UDim2.new(0, 36, 0, 30)
+    closeButton.Position = UDim2.new(1, -44, 0, 8)
+    closeButton.BackgroundColor3 = Color3.fromRGB(34, 56, 89)
+    closeButton.BackgroundTransparency = 0.1
+    closeButton.TextColor3 = Color3.fromRGB(235, 245, 255)
+    closeButton.Text = "X"
+    closeButton.TextSize = 18
+    closeButton.Font = Enum.Font.GothamBold
+    closeButton.Parent = panel
+
+    local speedFrame = Instance.new("Frame")
+    speedFrame.Name = "Speedometer"
+    speedFrame.Size = UDim2.new(0, 180, 0, 120)
+    speedFrame.Position = UDim2.new(0, 14, 0, 52)
+    speedFrame.BackgroundColor3 = Color3.fromRGB(12, 24, 42)
+    speedFrame.BackgroundTransparency = 0.08
+    speedFrame.Parent = panel
+
+    local speedLabel = Instance.new("TextLabel")
+    speedLabel.Name = "SpeedValue"
+    speedLabel.Size = UDim2.new(1, 0, 0, 52)
+    speedLabel.Position = UDim2.new(0, 0, 0, 12)
+    speedLabel.BackgroundTransparency = 1
+    speedLabel.Text = "000"
+    speedLabel.TextColor3 = Color3.fromRGB(170, 235, 255)
+    speedLabel.Font = Enum.Font.GothamBlack
+    speedLabel.TextSize = 42
+    speedLabel.Parent = speedFrame
+
+    local speedUnit = Instance.new("TextLabel")
+    speedUnit.Name = "SpeedUnit"
+    speedUnit.Size = UDim2.new(1, 0, 0, 16)
+    speedUnit.Position = UDim2.new(0, 0, 0, 68)
+    speedUnit.BackgroundTransparency = 1
+    speedUnit.Text = "SPEED"
+    speedUnit.TextColor3 = Color3.fromRGB(190, 214, 237)
+    speedUnit.Font = Enum.Font.GothamBold
+    speedUnit.TextSize = 12
+    speedUnit.Parent = speedFrame
+
+    local speedTrack = Instance.new("Frame")
+    speedTrack.Name = "SpeedTrack"
+    speedTrack.Size = UDim2.new(1, -16, 0, 10)
+    speedTrack.Position = UDim2.new(0, 8, 1, -18)
+    speedTrack.BackgroundColor3 = Color3.fromRGB(24, 33, 49)
+    speedTrack.Parent = speedFrame
+
+    local speedFill = Instance.new("Frame")
+    speedFill.Name = "SpeedFill"
+    speedFill.Size = UDim2.new(0.05, 0, 1, 0)
+    speedFill.BackgroundColor3 = Color3.fromRGB(92, 212, 255)
+    speedFill.BorderSizePixel = 0
+    speedFill.Parent = speedTrack
+
+    local statusFrame = Instance.new("Frame")
+    statusFrame.Name = "StatusBars"
+    statusFrame.Size = UDim2.new(0, 300, 0, 170)
+    statusFrame.Position = UDim2.new(0, 210, 0, 52)
+    statusFrame.BackgroundColor3 = Color3.fromRGB(12, 24, 42)
+    statusFrame.BackgroundTransparency = 0.08
+    statusFrame.Parent = panel
+
+    createBar(statusFrame, "HullBar", "HULL", Color3.fromRGB(255, 121, 121), 8)
+    createBar(statusFrame, "ShieldBar", "SHIELD", Color3.fromRGB(124, 185, 255), 58)
+    createBar(statusFrame, "FuelBar", "FUEL", Color3.fromRGB(122, 243, 188), 108)
+
+    local missionFrame = Instance.new("Frame")
+    missionFrame.Name = "Mission"
+    missionFrame.Size = UDim2.new(0, 300, 0, 84)
+    missionFrame.Position = UDim2.new(0, 210, 0, 230)
+    missionFrame.BackgroundColor3 = Color3.fromRGB(12, 24, 42)
+    missionFrame.BackgroundTransparency = 0.08
+    missionFrame.Parent = panel
+
+    local missionText = Instance.new("TextLabel")
+    missionText.Name = "MissionText"
+    missionText.Size = UDim2.new(1, -12, 1, -8)
+    missionText.Position = UDim2.new(0, 6, 0, 4)
+    missionText.BackgroundTransparency = 1
+    missionText.TextXAlignment = Enum.TextXAlignment.Left
+    missionText.TextYAlignment = Enum.TextYAlignment.Top
+    missionText.TextColor3 = Color3.fromRGB(220, 239, 255)
+    missionText.Font = Enum.Font.GothamSemibold
+    missionText.TextSize = 14
+    missionText.Text = "Mission"
+    missionText.Parent = missionFrame
+
+    local metaFrame = Instance.new("Frame")
+    metaFrame.Name = "Meta"
+    metaFrame.Size = UDim2.new(0, 180, 0, 262)
+    metaFrame.Position = UDim2.new(0, 526, 0, 52)
+    metaFrame.BackgroundColor3 = Color3.fromRGB(12, 24, 42)
+    metaFrame.BackgroundTransparency = 0.08
+    metaFrame.Parent = panel
+
+    local metaText = Instance.new("TextLabel")
+    metaText.Name = "MetaText"
+    metaText.Size = UDim2.new(1, -12, 1, -8)
+    metaText.Position = UDim2.new(0, 6, 0, 4)
+    metaText.BackgroundTransparency = 1
+    metaText.TextXAlignment = Enum.TextXAlignment.Left
+    metaText.TextYAlignment = Enum.TextYAlignment.Top
+    metaText.TextColor3 = Color3.fromRGB(196, 219, 244)
+    metaText.Font = Enum.Font.GothamSemibold
+    metaText.TextSize = 13
+    metaText.Text = "Meta"
+    metaText.Parent = metaFrame
+
+    local controlsFrame = Instance.new("Frame")
+    controlsFrame.Name = "Controls"
+    controlsFrame.Size = UDim2.new(0, 180, 0, 262)
+    controlsFrame.Position = UDim2.new(0, 716, 0, 52)
+    controlsFrame.BackgroundColor3 = Color3.fromRGB(12, 24, 42)
+    controlsFrame.BackgroundTransparency = 0.08
+    controlsFrame.Parent = panel
+
+    local controlsTitle = Instance.new("TextLabel")
+    controlsTitle.Name = "ControlsTitle"
+    controlsTitle.Size = UDim2.new(1, -12, 0, 24)
+    controlsTitle.Position = UDim2.new(0, 6, 0, 6)
+    controlsTitle.BackgroundTransparency = 1
+    controlsTitle.TextXAlignment = Enum.TextXAlignment.Left
+    controlsTitle.Text = "DRIVE CONTROLS"
+    controlsTitle.TextColor3 = Color3.fromRGB(215, 235, 255)
+    controlsTitle.Font = Enum.Font.GothamBold
+    controlsTitle.TextSize = 14
+    controlsTitle.Parent = controlsFrame
+
+    createKeyBadge(controlsFrame, "W/S", "Throttle", 8, 34)
+    createKeyBadge(controlsFrame, "A/D", "Steer", 8, 64)
+    createKeyBadge(controlsFrame, "Q/E", "Altitude", 8, 94)
+    createKeyBadge(controlsFrame, "SPACE", "Brake", 8, 124)
+    createKeyBadge(controlsFrame, "SHIFT", "Boost", 8, 154)
+    createKeyBadge(controlsFrame, "X", "Hide HUD", 8, 184)
+
+    local warning = Instance.new("TextLabel")
+    warning.Name = "Warning"
+    warning.Size = UDim2.new(0, 560, 0, 34)
+    warning.Position = UDim2.new(0.5, -280, 0, 340)
+    warning.BackgroundColor3 = Color3.fromRGB(85, 26, 26)
+    warning.BackgroundTransparency = 0.2
+    warning.TextColor3 = Color3.fromRGB(255, 219, 109)
+    warning.Text = ""
+    warning.Visible = false
+    warning.Font = Enum.Font.GothamBlack
+    warning.TextSize = 20
+    warning.Parent = gui
+
+    return gui
+end
+
+local hudGui = createHud()
+local panel = hudGui:WaitForChild("Panel")
+local closeButton = panel:WaitForChild("CloseButton")
+local warningLabel = hudGui:WaitForChild("Warning")
+local speedFrame = panel:WaitForChild("Speedometer")
+local speedValue = speedFrame:WaitForChild("SpeedValue")
+local speedFill = speedFrame:WaitForChild("SpeedTrack"):WaitForChild("SpeedFill")
+local statusBars = panel:WaitForChild("StatusBars")
+local hullBar = statusBars:WaitForChild("HullBar")
+local shieldBar = statusBars:WaitForChild("ShieldBar")
+local fuelBar = statusBars:WaitForChild("FuelBar")
+local missionText = panel:WaitForChild("Mission"):WaitForChild("MissionText")
+local metaText = panel:WaitForChild("Meta"):WaitForChild("MetaText")
+
+local function createCockpitHud()
+    local existing = playerGui:FindFirstChild("ShipCockpitHUD")
+    if existing then
+        return existing
+    end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "ShipCockpitHUD"
+    gui.ResetOnSpawn = false
+    gui.Parent = playerGui
+
+    local overlay = Instance.new("Frame")
+    overlay.Name = "Overlay"
+    overlay.Size = UDim2.new(1, 0, 1, 0)
+    overlay.BackgroundTransparency = 1
+    overlay.Visible = false
+    overlay.Parent = gui
+
+    local topStrip = Instance.new("Frame")
+    topStrip.Name = "TopStrip"
+    topStrip.Size = UDim2.new(1, -32, 0, 44)
+    topStrip.Position = UDim2.new(0, 16, 0, 16)
+    topStrip.BackgroundColor3 = Color3.fromRGB(10, 17, 31)
+    topStrip.BackgroundTransparency = 0.24
+    topStrip.Parent = overlay
+
+    local flightText = Instance.new("TextLabel")
+    flightText.Name = "FlightText"
+    flightText.Size = UDim2.new(1, -12, 1, -10)
+    flightText.Position = UDim2.new(0, 6, 0, 5)
+    flightText.BackgroundTransparency = 1
+    flightText.TextXAlignment = Enum.TextXAlignment.Left
+    flightText.TextColor3 = Color3.fromRGB(197, 229, 255)
+    flightText.Font = Enum.Font.GothamSemibold
+    flightText.TextSize = 16
+    flightText.Text = "COCKPIT"
+    flightText.Parent = topStrip
+
+    local crosshair = Instance.new("Frame")
+    crosshair.Name = "Crosshair"
+    crosshair.Size = UDim2.new(0, 28, 0, 28)
+    crosshair.Position = UDim2.new(0.5, -14, 0.5, -14)
+    crosshair.BackgroundTransparency = 1
+    crosshair.Parent = overlay
+
+    local hLine = Instance.new("Frame")
+    hLine.Name = "HLine"
+    hLine.Size = UDim2.new(0, 28, 0, 2)
+    hLine.Position = UDim2.new(0, 0, 0.5, -1)
+    hLine.BackgroundColor3 = Color3.fromRGB(84, 220, 255)
+    hLine.BorderSizePixel = 0
+    hLine.Parent = crosshair
+
+    local vLine = Instance.new("Frame")
+    vLine.Name = "VLine"
+    vLine.Size = UDim2.new(0, 2, 0, 28)
+    vLine.Position = UDim2.new(0.5, -1, 0, 0)
+    vLine.BackgroundColor3 = Color3.fromRGB(84, 220, 255)
+    vLine.BorderSizePixel = 0
+    vLine.Parent = crosshair
+
+    local quickGuide = Instance.new("Frame")
+    quickGuide.Name = "QuickGuide"
+    quickGuide.Size = UDim2.new(0, 256, 0, 78)
+    quickGuide.Position = UDim2.new(0, 18, 1, -98)
+    quickGuide.BackgroundColor3 = Color3.fromRGB(10, 17, 31)
+    quickGuide.BackgroundTransparency = 0.24
+    quickGuide.Parent = overlay
+
+    local guideText = Instance.new("TextLabel")
+    guideText.Name = "GuideText"
+    guideText.Size = UDim2.new(1, -12, 1, -10)
+    guideText.Position = UDim2.new(0, 6, 0, 5)
+    guideText.BackgroundTransparency = 1
+    guideText.TextXAlignment = Enum.TextXAlignment.Left
+    guideText.TextYAlignment = Enum.TextYAlignment.Top
+    guideText.TextColor3 = Color3.fromRGB(197, 229, 255)
+    guideText.Font = Enum.Font.GothamSemibold
+    guideText.TextSize = 13
+    guideText.Text = "W/S THROTTLE\\nA/D STEER\\nQ/E ALTITUDE"
+    guideText.Parent = quickGuide
+
+    return gui
+end
+
+local cockpitGui = createCockpitHud()
+local cockpitOverlay = cockpitGui:WaitForChild("Overlay")
+local cockpitFlightText = cockpitOverlay:WaitForChild("TopStrip"):WaitForChild("FlightText")
+
+local toggleGui = playerGui:FindFirstChild("ShipHUDToggle")
+if not toggleGui then
+    toggleGui = Instance.new("ScreenGui")
+    toggleGui.Name = "ShipHUDToggle"
+    toggleGui.ResetOnSpawn = false
+    toggleGui.Parent = playerGui
+end
+
+local openButton = toggleGui:FindFirstChild("OpenHudButton")
+if not openButton then
+    openButton = Instance.new("TextButton")
+    openButton.Name = "OpenHudButton"
+    openButton.Size = UDim2.new(0, 92, 0, 34)
+    openButton.Position = UDim2.new(0, 16, 0, 16)
+    openButton.BackgroundColor3 = Color3.fromRGB(28, 48, 78)
+    openButton.BackgroundTransparency = 0.18
+    openButton.TextColor3 = Color3.fromRGB(235, 245, 255)
+    openButton.Text = "Ship HUD"
+    openButton.TextSize = 16
+    openButton.Font = Enum.Font.GothamBold
+    openButton.Visible = false
+    openButton.Parent = toggleGui
+end
+
+local function isLegacyShipHud(screenGui)
+    local lowered = string.lower(screenGui.Name)
+    if lowered == "shipstatus" or lowered == "ship_status" or lowered == "spacetriphud" or lowered == "spacetriphudtoggle" then
+        return true
+    end
+
+    for _, node in ipairs(screenGui:GetDescendants()) do
+        if node:IsA("TextLabel") or node:IsA("TextButton") then
+            local text = string.lower(node.Text or "")
+            if string.find(text, "ship status", 1, true) or string.find(text, "parts:", 1, true) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+local function setHudVisibility(visible)
+    hudVisible = visible
+    hudGui.Enabled = visible
+    openButton.Visible = not visible
+
+    for _, child in ipairs(playerGui:GetChildren()) do
+        if child:IsA("ScreenGui") and child ~= hudGui and child ~= toggleGui and isLegacyShipHud(child) then
+            child.Enabled = visible
+        end
+    end
+end
+
+local function suppressLegacyHud()
+    for _, child in ipairs(playerGui:GetChildren()) do
+        if child:IsA("ScreenGui") and child ~= hudGui and child ~= toggleGui and isLegacyShipHud(child) then
+            child.Enabled = false
+        end
+    end
+end
+
+local function setBar(barRow, value, maxValue)
+    local safeMax = math.max(1, maxValue)
+    local ratio = math.clamp(value / safeMax, 0, 1)
+    barRow.Track.Fill.Size = UDim2.new(ratio, 0, 1, 0)
+    barRow.Track.Value.Text = string.format("%d/%d", math.floor(value + 0.5), math.floor(safeMax + 0.5))
+end
+
+setHudVisibility(true)
+
+closeButton.Activated:Connect(function()
+    setHudVisibility(false)
+end)
+
+openButton.Activated:Connect(function()
+    setHudVisibility(true)
+end)
+
+task.spawn(function()
+    while true do
+        suppressLegacyHud()
+        task.wait(0.5)
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    local ship = getLocalShipModel()
+    local root = ship and ship.PrimaryPart
+    if not root then
+        speedValue.Text = "---"
+        warningLabel.Visible = false
+        cockpitOverlay.Visible = false
+        return
+    end
+
+    local speed = ship:GetAttribute("Speed") or 0
+    local hull = ship:GetAttribute("Hull") or 0
+    local maxHull = math.max(1, ship:GetAttribute("MaxHull") or 1)
+    local fuel = ship:GetAttribute("Fuel") or 0
+    local maxFuel = math.max(1, ship:GetAttribute("MaxFuel") or 1)
+    local shield = ship:GetAttribute("Shield") or 0
+    local maxShield = math.max(1, ship:GetAttribute("MaxShield") or 1)
+    local distanceStuds = ship:GetAttribute("Distance") or 0
+    local checkpointStuds = ship:GetAttribute("CheckpointZ") or 0
+    local biomeId = ship:GetAttribute("BiomeId") or "Unknown"
+    local eventId = ship:GetAttribute("EventId") or "None"
+    local moduleEngine = ship:GetAttribute("ModuleEngine") or "-"
+    local moduleHull = ship:GetAttribute("ModuleHull") or "-"
+    local moduleShield = ship:GetAttribute("ModuleShield") or "-"
+    local moduleCargo = ship:GetAttribute("ModuleCargo") or "-"
+    local phase = ship:GetAttribute("Phase") or "Docked"
+    local isPiloting = ship:GetAttribute("IsPiloting") == true
+    local itemsCollected = ship:GetAttribute("ItemsCollected") or 0
+    local itemsRequired = ship:GetAttribute("ItemsRequired") or 0
+    local launchReady = ship:GetAttribute("LaunchReady") == true
+    local dockMessage = ship:GetAttribute("DockMessage") or ""
+    local critical = ship:GetAttribute("Critical") == true
+    local stationActive = ship:GetAttribute("BaseStationActive") == true
+    local stationDistanceStuds = ship:GetAttribute("BaseStationDistance") or 0
+    local stationStatus = ship:GetAttribute("BaseStationStatus") or "No station"
+    local stationSuppliesCollected = ship:GetAttribute("BaseStationSuppliesCollected") or 0
+    local stationSuppliesNeeded = ship:GetAttribute("BaseStationSuppliesNeeded") or 0
+
+    local distanceKm = math.max(0, distanceStuds * STUD_TO_KM)
+    local checkpointKm = math.max(0, checkpointStuds * STUD_TO_KM)
+    local stationDistanceKm = math.max(0, stationDistanceStuds * STUD_TO_KM)
+
+    speedValue.Text = string.format("%03d", math.floor(speed + 0.5))
+    speedFill.Size = UDim2.new(math.clamp(speed / 300, 0, 1), 0, 1, 0)
+
+    setBar(hullBar, hull, maxHull)
+    setBar(shieldBar, shield, maxShield)
+    setBar(fuelBar, fuel, maxFuel)
+
+    missionText.Text = string.format(
+        "Phase: %s\nPiloting: %s\nParts: %d/%d\nLaunch: %s\nStation Supplies: %d/%d\n%s",
+        tostring(phase),
+        isPiloting and "YES" or "NO",
+        math.floor(itemsCollected + 0.5),
+        math.floor(itemsRequired + 0.5),
+        launchReady and "READY" or "NOT READY",
+        math.floor(stationSuppliesCollected + 0.5),
+        math.floor(stationSuppliesNeeded + 0.5),
+        tostring(dockMessage)
+    )
+
+    metaText.Text = string.format(
+        "Distance: %.2f km\nCheckpoint: %.2f km\nBiome: %s\nEvent: %s\nStation: %s (%.2f km)\nStatus: %s\n\nEngine: %s\nHull: %s\nShield: %s\nCargo: %s",
+        distanceKm,
+        checkpointKm,
+        tostring(biomeId),
+        tostring(eventId),
+        stationActive and "ACTIVE" or "OFFLINE",
+        stationDistanceKm,
+        tostring(stationStatus),
+        tostring(moduleEngine),
+        tostring(moduleHull),
+        tostring(moduleShield),
+        tostring(moduleCargo)
+    )
+
+    local fuelPct = math.floor((fuel / maxFuel) * 100 + 0.5)
+    local hullPct = math.floor((hull / maxHull) * 100 + 0.5)
+    local altitude = math.floor(root.Position.Y + 0.5)
+    cockpitOverlay.Visible = isPiloting and phase == "InFlight"
+    cockpitFlightText.Text = string.format(
+        "COCKPIT MODE  |  SPD %03d  |  ALT %d  |  FUEL %d%%  |  HULL %d%%",
+        math.floor(speed + 0.5),
+        altitude,
+        fuelPct,
+        hullPct
+    )
+
+    warningLabel.Visible = false
+    if phase == "Docked" then
+        warningLabel.Visible = true
+        warningLabel.Text = "Collect dock parts, then press E at Launch Console"
+    elseif critical then
+        warningLabel.Visible = true
+        if fuel / maxFuel <= hull / maxHull then
+            warningLabel.Text = "WARNING: LOW FUEL"
+        else
+            warningLabel.Text = "WARNING: HULL CRITICAL"
+        end
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(io)
+    if UserInputService:GetFocusedTextBox() then
+        return
+    end
+    if io.KeyCode == Enum.KeyCode.H then
+        setHudVisibility(not hudVisible)
+    end
+end)

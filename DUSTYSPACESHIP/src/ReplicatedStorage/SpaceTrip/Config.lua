@@ -71,6 +71,22 @@ local Config = {
     EnemyDamage = 12,
     EnemyCollisionRadius = 8,
     EnemyDespawnBehind = 220,
+
+    -- Base station support loop.
+    BaseStationFuelThreshold = 0.30,
+    BaseStationRearmsAtFuelPercent = 0.60,
+    BaseStationSpawnAhead = 360,
+    BaseStationApproachDistance = 160,
+    BaseStationDespawnBehind = 190,
+    BaseStationCleanupBehind = 120,
+    BaseStationSupplyTypes = {
+        "FuelPod",
+        "HullPatch",
+        "ShieldRelay",
+    },
+    BaseStationFuelRestorePercent = 0.75,
+    BaseStationHullRestorePercent = 0.60,
+    BaseStationShieldRestorePercent = 0.90,
 }
 
 return Config
