@@ -87,6 +87,20 @@ local Config = {
     BaseStationFuelRestorePercent = 0.75,
     BaseStationHullRestorePercent = 0.60,
     BaseStationShieldRestorePercent = 0.90,
+    BaseStationCombatStartDistance = 260,
+    BaseStationEnemyWaveInterval = 3.8,
+    BaseStationEnemyWaveMin = 2,
+    BaseStationEnemyWaveMax = 4,
+    BaseStationEnemySpawnRadius = 120,
+    BaseStationEnemySpeed = 56,
+    BaseStationEnemyHitRadius = 10,
+    BaseStationEnemyDamage = 11,
+    BaseStationEnemyHull = 2,
+    BaseStationEnemyDespawnBehind = 180,
+    BaseStationTurretCount = 2,
+    BaseStationTurretRange = 180,
+    BaseStationTurretFireInterval = 0.42,
+    BaseStationTurretDamage = 1,
 }
 
 return Config
