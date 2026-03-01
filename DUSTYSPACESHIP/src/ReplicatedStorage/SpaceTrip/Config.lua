@@ -61,6 +61,16 @@ local Config = {
     EventRollEveryDistance = 900,
     EventDurationMin = 700,
     EventDurationMax = 1400,
+
+    -- Enemy challenge.
+    EnemyWaveDistance = 950,
+    EnemyPerWaveMin = 2,
+    EnemyPerWaveMax = 4,
+    EnemySpeedMin = 38,
+    EnemySpeedMax = 62,
+    EnemyDamage = 12,
+    EnemyCollisionRadius = 8,
+    EnemyDespawnBehind = 220,
 }
 
 return Config

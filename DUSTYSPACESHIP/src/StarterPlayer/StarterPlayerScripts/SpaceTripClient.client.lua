@@ -50,10 +50,9 @@ local keyMap = {
 }
 
 UserInputService.InputBegan:Connect(function(io, gameProcessed)
-    if gameProcessed then
+    if UserInputService:GetFocusedTextBox() then
         return
     end
-
     local mapped = keyMap[io.KeyCode]
     if not mapped then
         return
@@ -193,12 +192,87 @@ local function setHudVisibility(visible)
     end
 end
 
+local function suppressLegacyHud()
+    for _, child in ipairs(playerGui:GetChildren()) do
+        if child:IsA("ScreenGui") and child ~= hudGui and child ~= toggleGui then
+            local lowered = string.lower(child.Name)
+            local shouldSuppress = lowered == "shipstatus" or lowered == "ship_status" or lowered == "shiphud" or lowered == "hudcontroller"
+
+            if not shouldSuppress then
+                for _, node in ipairs(child:GetDescendants()) do
+                    if node:IsA("TextLabel") or node:IsA("TextButton") then
+                        local text = string.lower(node.Text or "")
+                        if string.find(text, "ship status", 1, true) or string.find(text, "parts:", 1, true) then
+                            shouldSuppress = true
+                            break
+                        end
+                    end
+                end
+            end
+
+            if shouldSuppress then
+                child.Enabled = false
+                for _, node in ipairs(child:GetDescendants()) do
+                    if node:IsA("LocalScript") and string.find(string.lower(node.Name), "hud", 1, true) then
+                        node.Enabled = false
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function attachLegacyCloseButtons()
+    for _, child in ipairs(playerGui:GetChildren()) do
+        if child:IsA("ScreenGui") and child ~= hudGui and child ~= toggleGui then
+            local foundShipStatus = false
+            for _, node in ipairs(child:GetDescendants()) do
+                if node:IsA("TextLabel") or node:IsA("TextButton") then
+                    local text = string.lower(node.Text or "")
+                    if string.find(text, "ship status", 1, true) then
+                        foundShipStatus = true
+                        break
+                    end
+                end
+            end
+
+            if foundShipStatus and not child:FindFirstChild("LegacyCloseButton") then
+                local close = Instance.new("TextButton")
+                close.Name = "LegacyCloseButton"
+                close.Size = UDim2.new(0, 34, 0, 34)
+                close.Position = UDim2.new(1, -40, 0, 8)
+                close.AnchorPoint = Vector2.new(0, 0)
+                close.BackgroundColor3 = Color3.fromRGB(28, 48, 78)
+                close.BackgroundTransparency = 0.15
+                close.TextColor3 = Color3.fromRGB(235, 245, 255)
+                close.Text = "X"
+                close.TextSize = 18
+                close.Font = Enum.Font.GothamBold
+                close.ZIndex = 100
+                close.Parent = child
+
+                close.Activated:Connect(function()
+                    child.Enabled = false
+                    openButton.Visible = true
+                end)
+            end
+        end
+    end
+end
+
 setHudVisibility(true)
 closeButton.Activated:Connect(function()
     setHudVisibility(false)
 end)
 openButton.Activated:Connect(function()
     setHudVisibility(true)
+end)
+task.spawn(function()
+    while true do
+        attachLegacyCloseButtons()
+        suppressLegacyHud()
+        task.wait(0.5)
+    end
 end)
 
 RunService.RenderStepped:Connect(function()
@@ -291,10 +365,9 @@ RunService.RenderStepped:Connect(function()
 end)
 
 UserInputService.InputBegan:Connect(function(io, gameProcessed)
-    if gameProcessed then
+    if UserInputService:GetFocusedTextBox() then
         return
     end
-
     if io.KeyCode == Enum.KeyCode.H then
         setHudVisibility(not hudVisible)
     end

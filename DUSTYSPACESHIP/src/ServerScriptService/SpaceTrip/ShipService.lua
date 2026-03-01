@@ -20,6 +20,13 @@ local function distanceXZ(a, b)
     return math.sqrt(dx * dx + dz * dz)
 end
 
+local function distance3(a, b)
+    local dx = a.X - b.X
+    local dy = a.Y - b.Y
+    local dz = a.Z - b.Z
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
 local function pickByUserId(items, userId, salt)
     local index = ((math.abs(userId) + salt) % #items) + 1
     return items[index]
@@ -655,7 +662,7 @@ end
 
 function ShipService:_checkInteractions(entry, now)
     local state = entry.state
-    local shipPos = Vector3.new(state.x, self.config.TrackY, state.z)
+    local shipPos = Vector3.new(state.x, state.y, state.z)
 
     local currentSegment = math.floor(state.z / self.config.SegmentLength)
     local proceduralSpace = Workspace:FindFirstChild("ProceduralSpace")
@@ -673,7 +680,7 @@ function ShipService:_checkInteractions(entry, now)
                     local objKind = obj:GetAttribute("Kind")
                     local hitRadius = (obj.Size.X * 0.5) + self.config.CollisionRadius
 
-                    if (objKind == "Asteroid" or objKind == "Mine") and distanceXZ(obj.Position, shipPos) <= hitRadius then
+                    if (objKind == "Asteroid" or objKind == "Mine") and distance3(obj.Position, shipPos) <= hitRadius then
                         if now - state.lastHitAt >= self.config.CollisionHitCooldown then
                             local baseDamage = self.config.AsteroidDamageBase + obj.Size.X * self.config.AsteroidDamageScale
                             if objKind == "Mine" then
@@ -682,11 +689,11 @@ function ShipService:_checkInteractions(entry, now)
                             self:_applyDamage(entry, baseDamage, now)
                             state.speed = math.max(state.speed * 0.58, entry.modules.Stats.BaseSpeed * 0.2)
                         end
-                    elseif objKind == "FuelCell" and distanceXZ(obj.Position, shipPos) <= hitRadius then
+                    elseif objKind == "FuelCell" and distance3(obj.Position, shipPos) <= hitRadius then
                         state.fuel = math.min(entry.modules.Stats.MaxFuel, state.fuel + self.config.FuelCellRestore)
                         state.fuelCollected += 1
                         obj:Destroy()
-                    elseif objKind == "RepairKit" and distanceXZ(obj.Position, shipPos) <= hitRadius then
+                    elseif objKind == "RepairKit" and distance3(obj.Position, shipPos) <= hitRadius then
                         state.hull = math.min(entry.modules.Stats.MaxHull, state.hull + self.config.RepairKitRestore)
                         state.repairCollected += 1
                         obj:Destroy()
@@ -694,6 +701,22 @@ function ShipService:_checkInteractions(entry, now)
                 end
             end
         end
+    end
+end
+
+function ShipService:GetShipEntries()
+    return self.shipsByPlayer
+end
+
+function ShipService:ApplyExternalDamage(player, damage, speedFactor)
+    local entry = self.shipsByPlayer[player]
+    if not entry then
+        return
+    end
+
+    self:_applyDamage(entry, damage, os.clock())
+    if speedFactor then
+        entry.state.speed = entry.state.speed * speedFactor
     end
 end
 

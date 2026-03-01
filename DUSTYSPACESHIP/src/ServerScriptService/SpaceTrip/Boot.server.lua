@@ -13,10 +13,12 @@ local Config = require(spaceTripFolder:WaitForChild("Config"))
 local SegmentService = require(script.Parent.SegmentService)
 local ShipService = require(script.Parent.ShipService)
 local EventService = require(script.Parent.EventService)
+local EnemyService = require(script.Parent.EnemyService)
 
 local segmentService = SegmentService.new(Config)
 local shipService = ShipService.new(Config)
 local eventService = EventService.new(Config)
+local enemyService = EnemyService.new(Config, shipService)
 
 local accumulator = 0
 RunService.Heartbeat:Connect(function(dt)
@@ -25,6 +27,7 @@ RunService.Heartbeat:Connect(function(dt)
         return
     end
 
+    local stepDt = accumulator
     accumulator = 0
 
     local leadZ = shipService:GetLeadZ()
@@ -32,4 +35,5 @@ RunService.Heartbeat:Connect(function(dt)
 
     shipService:SetEventState(eventState)
     segmentService:Update(leadZ)
+    enemyService:Update(leadZ, stepDt)
 end)
