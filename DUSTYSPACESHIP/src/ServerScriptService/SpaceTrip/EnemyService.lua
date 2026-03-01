@@ -5,51 +5,22 @@ EnemyService.__index = EnemyService
 
 local MAX_WEAPON_TIER = 3
 
-local COMBAT = {
-    BaseWaveDistance = 950,
-    MinWaveDistance = 420,
-    MaxThreatBudget = 8,
-
-    DroneHealth = 40,
-    ShooterHealth = 55,
-
-    PlayerProjectileSpeed = 280,
-    PlayerProjectileDamage = { 22, 17, 15 },
-    PlayerShotCooldown = { 0.42, 0.25, 0.18 },
-
-    EnemyProjectileLifetime = 5,
-    EnemyProjectileRadius = 3.8,
-    EnemyProjectileDamage = 9,
-
-    WeaponCoreSpawnDistance = 700,
-    WeaponCoreLifetime = 14,
-    WeaponCorePickupRadius = 10,
-    WeaponCoreMinSpeed = 105,
-}
-
 local ENEMY_ARCHETYPES = {
-    {
+    Drone = {
         id = "Drone",
         cost = 1,
         size = Vector3.new(6, 3, 8),
         color = Color3.fromRGB(190, 86, 86),
         glowColor = Color3.fromRGB(255, 110, 110),
         speedMul = 1,
-        health = COMBAT.DroneHealth,
-        fireCooldown = nil,
     },
-    {
+    Shooter = {
         id = "Shooter",
         cost = 2,
         size = Vector3.new(7, 3.5, 8),
         color = Color3.fromRGB(155, 114, 224),
         glowColor = Color3.fromRGB(255, 190, 120),
         speedMul = 0.82,
-        health = COMBAT.ShooterHealth,
-        fireCooldown = 1.25,
-        projectileSpeed = 165,
-        projectileDamage = COMBAT.EnemyProjectileDamage,
-        fireRange = 185,
     },
 }
 
@@ -69,11 +40,12 @@ local function distance3(a, b)
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
-local function pickArchetype(budget, difficulty, roll)
-    if budget >= 2 and difficulty >= 0.25 and roll > 0.54 then
-        return ENEMY_ARCHETYPES[2]
+local function cfg(config, key, fallback)
+    local value = config[key]
+    if value == nil then
+        return fallback
     end
-    return ENEMY_ARCHETYPES[1]
+    return value
 end
 
 function EnemyService.new(config, shipService)
@@ -102,7 +74,8 @@ end
 
 function EnemyService:_difficultyAtZ(leadZ)
     local progressed = math.max(0, leadZ - self.config.DockZ)
-    return math.clamp(progressed / 12000, 0, 1)
+    local maxDistance = cfg(self.config, "EnemyDifficultyDistanceMax", 12000)
+    return math.clamp(progressed / math.max(1, maxDistance), 0, 1)
 end
 
 function EnemyService:_activeEnemyCost()
@@ -114,7 +87,7 @@ function EnemyService:_activeEnemyCost()
 end
 
 function EnemyService:_destroyEnemy(drone, enemy)
-    if enemy.glow and enemy.glow.Parent then
+    if enemy and enemy.glow and enemy.glow.Parent then
         enemy.glow:Destroy()
     end
     if drone and drone.Parent then
@@ -123,10 +96,28 @@ function EnemyService:_destroyEnemy(drone, enemy)
     self.enemies[drone] = nil
 end
 
-function EnemyService:_spawnEnemy(leadZ, slot, budget, archetype)
+function EnemyService:_pickArchetype(budget, difficulty, roll)
+    local unlockDiff = cfg(self.config, "EnemyShooterUnlockDifficulty", 0.25)
+    local chanceBase = cfg(self.config, "EnemyShooterChanceBase", 0.18)
+    local chanceMax = cfg(self.config, "EnemyShooterChanceMax", 0.62)
+    local shooterChance = chanceBase + (chanceMax - chanceBase) * difficulty
+
+    if budget >= ENEMY_ARCHETYPES.Shooter.cost and difficulty >= unlockDiff and roll <= shooterChance then
+        return ENEMY_ARCHETYPES.Shooter
+    end
+    return ENEMY_ARCHETYPES.Drone
+end
+
+function EnemyService:_spawnEnemy(leadZ, slot, budget, archetype, difficulty)
     self.waveIndex += 1
 
-    local z = leadZ + randomRange(self.config.Seed, self.waveIndex, 11 + slot, 180, 320)
+    local z = leadZ + randomRange(
+        self.config.Seed,
+        self.waveIndex,
+        11 + slot,
+        cfg(self.config, "EnemySpawnAheadMin", 180),
+        cfg(self.config, "EnemySpawnAheadMax", 320)
+    )
     local x = randomRange(
         self.config.Seed,
         self.waveIndex,
@@ -134,7 +125,13 @@ function EnemyService:_spawnEnemy(leadZ, slot, budget, archetype)
         -self.config.LaneHalfWidth + 15,
         self.config.LaneHalfWidth - 15
     )
-    local y = randomRange(self.config.Seed, self.waveIndex, 31 + slot, self.config.TrackY + 10, self.config.TrackY + 95)
+    local y = randomRange(
+        self.config.Seed,
+        self.waveIndex,
+        31 + slot,
+        self.config.TrackY + cfg(self.config, "EnemySpawnYOffsetMin", 10),
+        self.config.TrackY + cfg(self.config, "EnemySpawnYOffsetMax", 95)
+    )
 
     local drone = Instance.new("Part")
     drone.Name = string.format("%s_%d", archetype.id, self.waveIndex)
@@ -157,19 +154,56 @@ function EnemyService:_spawnEnemy(leadZ, slot, budget, archetype)
     glow.CFrame = drone.CFrame * CFrame.new(0, 0, -4.5)
     glow.Parent = self.folder
 
+    local speedDifficultyScale = cfg(self.config, "EnemySpeedDifficultyScaleMax", 0.30)
     local baseSpeed = randomRange(self.config.Seed, self.waveIndex, 41 + slot, self.config.EnemySpeedMin, self.config.EnemySpeedMax)
+    local speed = baseSpeed * archetype.speedMul * (1 + speedDifficultyScale * difficulty)
+
+    local wobbleAmpBase = cfg(self.config, "EnemyLateralWaveAmplitudeBase", 10)
+    local wobbleAmpMax = cfg(self.config, "EnemyLateralWaveAmplitudeMax", 18)
+    local wobbleAmplitude = wobbleAmpBase + (wobbleAmpMax - wobbleAmpBase) * difficulty
+
+    local damageScale = 1 + cfg(self.config, "EnemyDamageDifficultyScaleMax", 0.25) * difficulty
+    local collisionDamage = self.config.EnemyDamage * damageScale
+
+    local health
+    local fireCooldown
+    local projectileSpeed
+    local projectileDamage
+    local fireRange
+
+    if archetype.id == "Shooter" then
+        health = cfg(self.config, "EnemyShooterHealth", 55)
+        local baseCooldown = cfg(self.config, "EnemyShooterFireCooldown", 1.25)
+        local cooldownScale = cfg(self.config, "EnemyShooterFireCooldownScaleMax", 0.20)
+        local cooldownMin = cfg(self.config, "EnemyShooterFireCooldownMin", 0.75)
+        fireCooldown = math.max(cooldownMin, baseCooldown * (1 - cooldownScale * difficulty))
+
+        local projectileBase = cfg(self.config, "EnemyProjectileSpeed", 165)
+        local projectileSpeedScale = cfg(self.config, "EnemyProjectileSpeedDifficultyScaleMax", 0.15)
+        projectileSpeed = projectileBase * (1 + projectileSpeedScale * difficulty)
+
+        local projectileDamageBase = cfg(self.config, "EnemyProjectileDamage", 9)
+        local projectileDamageScale = cfg(self.config, "EnemyProjectileDamageDifficultyScaleMax", 0.20)
+        projectileDamage = projectileDamageBase * (1 + projectileDamageScale * difficulty)
+        fireRange = cfg(self.config, "EnemyShooterFireRange", 185)
+    else
+        health = cfg(self.config, "EnemyDroneHealth", 40)
+    end
+
     local enemy = {
         drone = drone,
         glow = glow,
-        speed = baseSpeed * archetype.speedMul,
+        speed = speed,
         wobble = randomRange(self.config.Seed, self.waveIndex, 51 + slot, 0.5, 1.9),
+        wobbleAmplitude = wobbleAmplitude,
         slot = slot,
         cost = archetype.cost,
-        health = archetype.health,
-        fireCooldown = archetype.fireCooldown,
-        projectileSpeed = archetype.projectileSpeed,
-        projectileDamage = archetype.projectileDamage,
-        fireRange = archetype.fireRange,
+        health = health,
+        collisionDamage = collisionDamage,
+        fireCooldown = fireCooldown,
+        projectileSpeed = projectileSpeed,
+        projectileDamage = projectileDamage,
+        fireRange = fireRange,
         nextFireAt = os.clock() + randomRange(self.config.Seed, self.waveIndex, 61 + slot, 0.4, 1.5),
     }
 
@@ -177,22 +211,26 @@ function EnemyService:_spawnEnemy(leadZ, slot, budget, archetype)
     return budget - archetype.cost
 end
 
-function EnemyService:_spawnWave(leadZ)
-    local difficulty = self:_difficultyAtZ(leadZ)
+function EnemyService:_spawnWave(leadZ, difficulty)
     local currentCost = self:_activeEnemyCost()
-    local budget = math.floor(2 + difficulty * 5 + randomRange(self.config.Seed, self.waveIndex + 1, 101, 0, 2.9))
-    budget = math.clamp(budget, 2, COMBAT.MaxThreatBudget)
+    local budgetMin = cfg(self.config, "EnemyThreatBudgetMin", 2)
+    local budgetMax = cfg(self.config, "EnemyThreatBudgetMax", 8)
+    local budgetRange = budgetMax - budgetMin
+    local randomRangeMax = cfg(self.config, "EnemyThreatBudgetRandomRange", 2.9)
 
-    if currentCost >= COMBAT.MaxThreatBudget - 1 then
+    local budget = math.floor(budgetMin + budgetRange * difficulty + randomRange(self.config.Seed, self.waveIndex + 1, 101, 0, randomRangeMax))
+    budget = math.clamp(budget, budgetMin, budgetMax)
+
+    if currentCost >= (budgetMax - 1) then
         self.lastWaveAt = leadZ
         return
     end
 
     local slot = 1
-    while budget > 0 and slot <= 7 do
+    while budget > 0 and slot <= 9 do
         local roll = randomRange(self.config.Seed, self.waveIndex + slot, 111 + slot, 0, 1)
-        local archetype = pickArchetype(budget, difficulty, roll)
-        budget = self:_spawnEnemy(leadZ, slot, budget, archetype)
+        local archetype = self:_pickArchetype(budget, difficulty, roll)
+        budget = self:_spawnEnemy(leadZ, slot, budget, archetype, difficulty)
         slot += 1
     end
 
@@ -201,7 +239,7 @@ end
 
 function EnemyService:_spawnEnemyProjectile(enemy, shipPos)
     local origin = enemy.drone.Position + Vector3.new(0, 0, -5)
-    local direction = (shipPos - origin)
+    local direction = shipPos - origin
     local directionUnit = direction.Magnitude > 0.01 and direction.Unit or Vector3.new(0, 0, -1)
 
     local bolt = Instance.new("Part")
@@ -216,9 +254,10 @@ function EnemyService:_spawnEnemyProjectile(enemy, shipPos)
     bolt.Parent = self.folder
 
     self.enemyProjectiles[bolt] = {
-        velocity = directionUnit * (enemy.projectileSpeed or 150),
-        damage = enemy.projectileDamage or COMBAT.EnemyProjectileDamage,
-        expiresAt = os.clock() + COMBAT.EnemyProjectileLifetime,
+        velocity = directionUnit * (enemy.projectileSpeed or cfg(self.config, "EnemyProjectileSpeed", 165)),
+        damage = enemy.projectileDamage or cfg(self.config, "EnemyProjectileDamage", 9),
+        radius = cfg(self.config, "EnemyProjectileRadius", 3.8),
+        expiresAt = os.clock() + cfg(self.config, "EnemyProjectileLifetime", 5),
     }
 end
 
@@ -238,22 +277,28 @@ function EnemyService:_spawnPlayerProjectile(entry, xOffset)
     bolt.CFrame = CFrame.new(origin)
     bolt.Parent = self.folder
 
+    local speeds = cfg(self.config, "EnemyPlayerProjectileDamageByTier", { 22, 17, 15 })
     self.playerProjectiles[bolt] = {
-        velocity = Vector3.new(0, 0, COMBAT.PlayerProjectileSpeed),
-        damage = COMBAT.PlayerProjectileDamage[tier] or COMBAT.PlayerProjectileDamage[1],
-        expiresAt = os.clock() + 3.5,
+        velocity = Vector3.new(0, 0, cfg(self.config, "EnemyPlayerProjectileSpeed", 280)),
+        damage = speeds[tier] or speeds[1],
+        expiresAt = os.clock() + cfg(self.config, "EnemyPlayerProjectileLifetime", 3.5),
     }
 end
 
-function EnemyService:_trySpawnWeaponCore(leadZ, ships)
-    if leadZ - self.lastWeaponCoreAt < COMBAT.WeaponCoreSpawnDistance then
+function EnemyService:_trySpawnWeaponCore(leadZ, ships, difficulty)
+    local baseDistance = cfg(self.config, "EnemyWeaponCoreSpawnDistanceBase", 700)
+    local minDistance = cfg(self.config, "EnemyWeaponCoreSpawnDistanceMin", 380)
+    local scaleMax = cfg(self.config, "EnemyWeaponCoreSpawnDistanceScaleMax", 0.40)
+    local dynamicDistance = math.max(minDistance, baseDistance * (1 - scaleMax * difficulty))
+
+    if leadZ - self.lastWeaponCoreAt < dynamicDistance then
         return
     end
 
     local shouldSpawn = false
     for _, entry in pairs(ships) do
         if entry.state.phase == "InFlight"
-            and entry.state.speed >= COMBAT.WeaponCoreMinSpeed
+            and entry.state.speed >= cfg(self.config, "EnemyWeaponCoreMinSpeed", 105)
             and (entry.state.weaponTier or 0) < MAX_WEAPON_TIER
         then
             shouldSpawn = true
@@ -290,7 +335,7 @@ function EnemyService:_trySpawnWeaponCore(leadZ, ships)
 
     self.weaponCores[core] = {
         bornAt = os.clock(),
-        expiresAt = os.clock() + COMBAT.WeaponCoreLifetime,
+        expiresAt = os.clock() + cfg(self.config, "EnemyWeaponCoreLifetime", 14),
     }
 
     self.lastWeaponCoreAt = leadZ
@@ -309,9 +354,9 @@ function EnemyService:_updateWeaponCores(leadZ, ships)
             core.CFrame = core.CFrame * CFrame.Angles(0, 0.07, 0) + Vector3.new(0, bob * 0.02, 0)
 
             for player, entry in pairs(ships) do
-                if entry.state.phase == "InFlight" and entry.state.speed >= COMBAT.WeaponCoreMinSpeed then
+                if entry.state.phase == "InFlight" and entry.state.speed >= cfg(self.config, "EnemyWeaponCoreMinSpeed", 105) then
                     local shipPos = Vector3.new(entry.state.x, entry.state.y, entry.state.z)
-                    if distance3(shipPos, core.Position) <= COMBAT.WeaponCorePickupRadius then
+                    if distance3(shipPos, core.Position) <= cfg(self.config, "EnemyWeaponCorePickupRadius", 10) then
                         self.shipService:GrantWeaponCore(player, 1)
                         core:Destroy()
                         self.weaponCores[core] = nil
@@ -339,7 +384,7 @@ function EnemyService:_updateEnemyProjectiles(leadZ, dt, ships)
             for player, entry in pairs(ships) do
                 if entry.state.phase == "InFlight" then
                     local shipPos = Vector3.new(entry.state.x, entry.state.y, entry.state.z)
-                    if distance3(shipPos, nextPos) <= COMBAT.EnemyProjectileRadius then
+                    if distance3(shipPos, nextPos) <= (data.radius or 3.8) then
                         self.shipService:ApplyExternalDamage(player, data.damage, 0.92)
                         hit = true
                         break
@@ -379,7 +424,7 @@ function EnemyService:_updatePlayerProjectiles(leadZ, dt)
                 end
             end
 
-            if destroyed or bolt.Position.Z > (leadZ + 420) then
+            if destroyed or bolt.Position.Z > (leadZ + cfg(self.config, "EnemyPlayerProjectileMaxAhead", 420)) then
                 bolt:Destroy()
                 self.playerProjectiles[bolt] = nil
             end
@@ -389,6 +434,7 @@ end
 
 function EnemyService:_handlePlayerFiring(ships)
     local now = os.clock()
+    local cooldownByTier = cfg(self.config, "EnemyPlayerShotCooldownByTier", { 0.42, 0.25, 0.18 })
 
     for _, entry in pairs(ships) do
         local state = entry.state
@@ -396,7 +442,7 @@ function EnemyService:_handlePlayerFiring(ships)
         local tier = state.weaponTier or 0
 
         if state.phase == "InFlight" and state.piloting and tier > 0 and input.fire == true and now >= (state.nextShotAt or 0) then
-            local cooldown = COMBAT.PlayerShotCooldown[tier] or COMBAT.PlayerShotCooldown[1]
+            local cooldown = cooldownByTier[tier] or cooldownByTier[1]
             state.nextShotAt = now + cooldown
 
             if tier == 1 then
@@ -419,16 +465,19 @@ function EnemyService:Update(leadZ, dt)
     end
 
     local difficulty = self:_difficultyAtZ(leadZ)
-    local dynamicWaveDistance = math.max(COMBAT.MinWaveDistance, COMBAT.BaseWaveDistance * (1 - 0.45 * difficulty))
+    local waveBase = cfg(self.config, "EnemyWaveDistanceBase", 950)
+    local waveMin = cfg(self.config, "EnemyWaveDistanceMin", 420)
+    local waveReduction = cfg(self.config, "EnemyWaveDistanceReductionMax", 0.45)
+    local dynamicWaveDistance = math.max(waveMin, waveBase * (1 - waveReduction * difficulty))
 
     if leadZ - self.lastWaveAt >= dynamicWaveDistance then
-        self:_spawnWave(leadZ)
+        self:_spawnWave(leadZ, difficulty)
     end
 
     local ships = self.shipService:GetShipEntries()
     local now = os.clock()
 
-    self:_trySpawnWeaponCore(leadZ, ships)
+    self:_trySpawnWeaponCore(leadZ, ships, difficulty)
     self:_updateWeaponCores(leadZ, ships)
     self:_handlePlayerFiring(ships)
 
@@ -437,7 +486,7 @@ function EnemyService:Update(leadZ, dt)
             self.enemies[drone] = nil
         else
             local pos = drone.Position
-            local lateralWave = math.sin(now * enemy.wobble + enemy.slot * 1.7) * 10
+            local lateralWave = math.sin(now * enemy.wobble + enemy.slot * 1.7) * (enemy.wobbleAmplitude or 10)
             local nextPos = Vector3.new(pos.X + lateralWave * dt, pos.Y, pos.Z - enemy.speed * dt)
             drone.CFrame = CFrame.new(nextPos)
 
@@ -449,25 +498,22 @@ function EnemyService:Update(leadZ, dt)
                 if entry.state.phase == "InFlight" then
                     local shipPos = Vector3.new(entry.state.x, entry.state.y, entry.state.z)
                     if distance3(shipPos, nextPos) <= self.config.EnemyCollisionRadius then
-                        self.shipService:ApplyExternalDamage(player, self.config.EnemyDamage, 0.65)
+                        self.shipService:ApplyExternalDamage(player, enemy.collisionDamage or self.config.EnemyDamage, 0.65)
                         self:_destroyEnemy(drone, enemy)
                         break
                     end
                 end
             end
 
-            if self.enemies[drone]
-                and enemy.fireCooldown
-                and now >= enemy.nextFireAt
-            then
+            if self.enemies[drone] and enemy.fireCooldown and now >= enemy.nextFireAt then
                 local bestTargetPos = nil
-                local bestDistance = enemy.fireRange + 1
+                local bestDistance = (enemy.fireRange or 185) + 1
 
                 for _, entry in pairs(ships) do
                     if entry.state.phase == "InFlight" then
                         local shipPos = Vector3.new(entry.state.x, entry.state.y, entry.state.z)
                         local d = distance3(shipPos, nextPos)
-                        if d <= enemy.fireRange and d < bestDistance then
+                        if d <= (enemy.fireRange or 185) and d < bestDistance then
                             bestDistance = d
                             bestTargetPos = shipPos
                         end

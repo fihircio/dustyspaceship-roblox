@@ -1,4 +1,5 @@
 local Debris = game:GetService("Debris")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local StationService = {}
@@ -21,6 +22,14 @@ local function distance3(a, b)
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
+local function cfg(config, key, fallback)
+    local value = config[key]
+    if value == nil then
+        return fallback
+    end
+    return value
+end
+
 function StationService.new(config, shipService)
     local self = setmetatable({}, StationService)
 
@@ -28,6 +37,7 @@ function StationService.new(config, shipService)
     self.shipService = shipService
     self.stationsByPlayer = {}
     self.spawnArmedByPlayer = {}
+    self.nextAssistAtByPlayer = {}
     self.rng = Random.new(config.Seed + 411)
 
     local folder = Workspace:FindFirstChild("BaseStations")
@@ -38,11 +48,47 @@ function StationService.new(config, shipService)
     end
     self.folder = folder
 
+    local spaceTripFolder = ReplicatedStorage:FindFirstChild("SpaceTrip")
+    if not spaceTripFolder then
+        spaceTripFolder = Instance.new("Folder")
+        spaceTripFolder.Name = "SpaceTrip"
+        spaceTripFolder.Parent = ReplicatedStorage
+    end
+
+    local remotesFolder = spaceTripFolder:FindFirstChild("Remotes")
+    if not remotesFolder then
+        remotesFolder = Instance.new("Folder")
+        remotesFolder.Name = "Remotes"
+        remotesFolder.Parent = spaceTripFolder
+    end
+
+    local assistRemote = remotesFolder:FindFirstChild("StationAssist")
+    if not assistRemote then
+        assistRemote = Instance.new("RemoteEvent")
+        assistRemote.Name = "StationAssist"
+        assistRemote.Parent = remotesFolder
+    end
+    self.assistRemote = assistRemote
+
+    assistRemote.OnServerEvent:Connect(function(player, action)
+        self:_handleAssistRequest(player, action)
+    end)
+
     return self
+end
+
+function StationService:_difficultyAtZ(z)
+    local progressed = math.max(0, (z or 0) - self.config.DockZ)
+    local maxDistance = cfg(self.config, "BaseStationDifficultyDistanceMax", 12000)
+    return math.clamp(progressed / math.max(1, maxDistance), 0, 1)
 end
 
 function StationService:_setBaseStatus(stationState, text)
     stationState.baseStatus = text
+end
+
+function StationService:_defenseWavesRemaining(stationState)
+    return math.max(0, self.config.BaseStationDefenseWaveCount - (stationState.wavesLaunched or 0))
 end
 
 function StationService:_composeStatus(stationState)
@@ -58,6 +104,11 @@ function StationService:_setShipStationAttrs(entry, stationState)
     if not model then
         return
     end
+
+    local nextAssistAt = self.nextAssistAtByPlayer[entry.player] or 0
+    local cooldownRemaining = math.max(0, nextAssistAt - os.clock())
+    model:SetAttribute("StationAssistReady", cooldownRemaining <= 0)
+    model:SetAttribute("StationAssistCooldown", cooldownRemaining)
 
     if stationState then
         model:SetAttribute("BaseStationActive", true)
@@ -78,6 +129,10 @@ function StationService:_setShipStationAttrs(entry, stationState)
     end
 end
 
+function StationService:_startAssistCooldown(player)
+    self.nextAssistAtByPlayer[player] = os.clock() + cfg(self.config, "BaseStationAssistCooldown", 20)
+end
+
 function StationService:_destroyStationForPlayer(player)
     local existing = self.stationsByPlayer[player]
     if not existing then
@@ -89,6 +144,52 @@ function StationService:_destroyStationForPlayer(player)
     end
 
     self.stationsByPlayer[player] = nil
+end
+
+function StationService:_handleAssistRequest(player, action)
+    if action ~= "RecallStation" and action ~= "TowToStation" then
+        return
+    end
+
+    local entries = self.shipService:GetShipEntries()
+    local entry = entries[player]
+    if not entry or entry.state.phase ~= "InFlight" then
+        return
+    end
+
+    local nextAssistAt = self.nextAssistAtByPlayer[player] or 0
+    if os.clock() < nextAssistAt then
+        return
+    end
+
+    if action == "RecallStation" then
+        self:_destroyStationForPlayer(player)
+        self:_spawnStation(entry, entry.state.z + cfg(self.config, "BaseStationRecallAhead", 320))
+        local recalled = self.stationsByPlayer[player]
+        if recalled then
+            self:_setBaseStatus(recalled, "Station recalled ahead")
+        end
+    else
+        local stationState = self.stationsByPlayer[player]
+        if not stationState or not stationState.root or not stationState.root.Parent then
+            self:_spawnStation(entry, entry.state.z + cfg(self.config, "BaseStationTowSpawnAhead", 180))
+            stationState = self.stationsByPlayer[player]
+        end
+
+        if stationState and stationState.root then
+            entry.state.x = stationState.root.Position.X
+            entry.state.y = math.clamp(self.config.TrackY + 8, self.config.MinFlightY, self.config.MaxFlightY)
+            entry.state.z = stationState.root.Position.Z - cfg(self.config, "BaseStationTowOffset", 64)
+            entry.state.speed = math.min(entry.state.speed, entry.modules.Stats.BaseSpeed * 0.45)
+            entry.state.dockMessage = "Emergency tow complete. Station ahead."
+            if entry.model then
+                entry.model:SetAttribute("DockMessage", entry.state.dockMessage)
+            end
+            self:_setBaseStatus(stationState, "Tow complete. Collect supplies at station")
+        end
+    end
+
+    self:_startAssistCooldown(player)
 end
 
 function StationService:_spawnTurrets(stationState, rootPart)
@@ -114,15 +215,18 @@ function StationService:_spawnTurrets(stationState, rootPart)
     end
 end
 
-function StationService:_spawnRaider(stationState)
+function StationService:_spawnRaider(stationState, difficulty)
     if not stationState.root then
         return
     end
 
     local angle = self.rng:NextNumber(0, math.pi * 2)
-    local radius = self.config.BaseStationEnemySpawnRadius
+    local radius = cfg(self.config, "BaseStationEnemySpawnRadius", 120)
     local x = stationState.root.Position.X + math.cos(angle) * radius
-    local y = stationState.root.Position.Y + self.rng:NextNumber(10, 32)
+    local y = stationState.root.Position.Y + self.rng:NextNumber(
+        cfg(self.config, "BaseStationEnemySpawnYMinOffset", 10),
+        cfg(self.config, "BaseStationEnemySpawnYMaxOffset", 32)
+    )
     local z = stationState.root.Position.Z + math.sin(angle) * radius
 
     local raider = Instance.new("Part")
@@ -146,10 +250,21 @@ function StationService:_spawnRaider(stationState)
     engine.CFrame = raider.CFrame * CFrame.new(0, 0, -4)
     engine.Parent = stationState.enemiesFolder
 
+    local speedScale = 1 + cfg(self.config, "BaseStationEnemySpeedDifficultyScaleMax", 0.32) * difficulty
+    local damageScale = 1 + cfg(self.config, "BaseStationEnemyDamageDifficultyScaleMax", 0.28) * difficulty
+    local hullScale = 1 + cfg(self.config, "BaseStationEnemyHullDifficultyScaleMax", 0.45) * difficulty
+
+    local wobbleBase = cfg(self.config, "BaseStationEnemyWobbleAmplitudeBase", 7)
+    local wobbleMax = cfg(self.config, "BaseStationEnemyWobbleAmplitudeMax", 12)
+    local wobbleAmplitude = wobbleBase + (wobbleMax - wobbleBase) * difficulty
+
     table.insert(stationState.enemies, {
         part = raider,
         glow = engine,
-        hp = math.max(1, self.config.BaseStationEnemyHull),
+        hp = math.max(1, math.floor(self.config.BaseStationEnemyHull * hullScale + 0.5)),
+        speed = self.config.BaseStationEnemySpeed * speedScale,
+        damage = self.config.BaseStationEnemyDamage * damageScale,
+        wobbleAmplitude = wobbleAmplitude,
         wobble = self.rng:NextNumber(0.7, 2.1),
         wobblePhase = self.rng:NextNumber(0, math.pi * 2),
     })
@@ -202,6 +317,7 @@ end
 function StationService:_stepStationCombat(player, entry, stationState, dt)
     local shipPos = Vector3.new(entry.state.x, entry.state.y, entry.state.z)
     local stationDistance = stationState.distance or math.huge
+    local difficulty = self:_difficultyAtZ(entry.state.z)
 
     if not stationState.completed and not stationState.combatStarted and stationDistance <= self.config.BaseStationCombatStartDistance then
         stationState.combatStarted = true
@@ -209,12 +325,35 @@ function StationService:_stepStationCombat(player, entry, stationState, dt)
         self:_setBaseStatus(stationState, "Enemy raiders incoming. Hold position")
     end
 
-    if not stationState.completed and stationState.combatStarted and os.clock() >= stationState.nextWaveAt then
-        local count = self.rng:NextInteger(self.config.BaseStationEnemyWaveMin, self.config.BaseStationEnemyWaveMax)
+    local shouldSpawnWave = not stationState.completed
+        and stationState.combatStarted
+        and not stationState.defenseCleared
+        and os.clock() >= stationState.nextWaveAt
+        and stationState.wavesLaunched < self.config.BaseStationDefenseWaveCount
+
+    if shouldSpawnWave then
+        local bonusMax = cfg(self.config, "BaseStationEnemyWaveBonusMax", 2)
+        local bonus = math.floor(bonusMax * difficulty + 0.5)
+        local waveMin = self.config.BaseStationEnemyWaveMin + math.floor(bonus * 0.5)
+        local waveMax = self.config.BaseStationEnemyWaveMax + bonus
+
+        local count = self.rng:NextInteger(waveMin, waveMax)
         for _ = 1, count do
-            self:_spawnRaider(stationState)
+            self:_spawnRaider(stationState, difficulty)
         end
-        stationState.nextWaveAt = os.clock() + self.config.BaseStationEnemyWaveInterval
+        stationState.wavesLaunched += 1
+
+        local waveScale = self.config.BaseStationWaveIntervalScalePerWave ^ (stationState.wavesLaunched - 1)
+        local nextInterval = self.config.BaseStationEnemyWaveInterval * math.max(0.5, waveScale) * (1 - 0.35 * difficulty)
+        nextInterval = math.max(cfg(self.config, "BaseStationEnemyWaveIntervalMin", 1.7), nextInterval)
+        stationState.nextWaveAt = os.clock() + nextInterval
+
+        local wavesRemaining = self:_defenseWavesRemaining(stationState)
+        if wavesRemaining > 0 then
+            self:_setBaseStatus(stationState, string.format("Defense in progress. Waves left: %d", wavesRemaining))
+        else
+            self:_setBaseStatus(stationState, "Final wave active. Clear remaining raiders")
+        end
     end
 
     for index = #stationState.enemies, 1, -1 do
@@ -228,9 +367,9 @@ function StationService:_stepStationCombat(player, entry, stationState, dt)
             local distance = math.max(0.001, toTarget.Magnitude)
             local direction = toTarget / distance
 
-            local wobble = math.sin(os.clock() * enemy.wobble + enemy.wobblePhase) * 7
+            local wobble = math.sin(os.clock() * enemy.wobble + enemy.wobblePhase) * (enemy.wobbleAmplitude or 7)
             local lateral = Vector3.new(direction.Z, 0, -direction.X) * wobble
-            local nextPos = currentPos + (direction * self.config.BaseStationEnemySpeed + lateral) * dt
+            local nextPos = currentPos + (direction * (enemy.speed or self.config.BaseStationEnemySpeed) + lateral) * dt
 
             enemy.part.CFrame = CFrame.new(nextPos, targetPos)
             if enemy.glow and enemy.glow.Parent then
@@ -239,7 +378,7 @@ function StationService:_stepStationCombat(player, entry, stationState, dt)
 
             local hitDistance = distance3(nextPos, shipPos)
             if hitDistance <= self.config.BaseStationEnemyHitRadius then
-                self.shipService:ApplyExternalDamage(player, self.config.BaseStationEnemyDamage, 0.82)
+                self.shipService:ApplyExternalDamage(player, enemy.damage or self.config.BaseStationEnemyDamage, 0.82)
                 self:_destroyEnemy(stationState, index)
             elseif stationState.root and (nextPos.Z < stationState.root.Position.Z - self.config.BaseStationEnemyDespawnBehind) then
                 self:_destroyEnemy(stationState, index)
@@ -273,9 +412,16 @@ function StationService:_stepStationCombat(player, entry, stationState, dt)
     end
 
     stationState.threatCount = #stationState.enemies
+
+    if stationState.combatStarted and not stationState.defenseCleared then
+        if stationState.wavesLaunched >= self.config.BaseStationDefenseWaveCount and stationState.threatCount <= 0 then
+            stationState.defenseCleared = true
+            self:_setBaseStatus(stationState, "Defense clear. You may collect station supplies")
+        end
+    end
 end
 
-function StationService:_spawnStation(entry)
+function StationService:_spawnStation(entry, forceZ)
     local player = entry.player
     local state = entry.state
 
@@ -286,7 +432,7 @@ function StationService:_spawnStation(entry)
 
     local stationX = math.clamp(state.x, -self.config.LaneHalfWidth + 25, self.config.LaneHalfWidth - 25)
     local stationY = self.config.TrackY
-    local stationZ = state.z + self.config.BaseStationSpawnAhead
+    local stationZ = forceZ or (state.z + self.config.BaseStationSpawnAhead)
 
     local root = Instance.new("Part")
     root.Name = "Root"
@@ -337,14 +483,17 @@ function StationService:_spawnStation(entry)
         baseStatus = "Approach station and collect supplies",
         collected = 0,
         needed = needed,
-        distance = self.config.BaseStationSpawnAhead,
+        distance = stationZ - state.z,
         completed = false,
         combatStarted = false,
+        defenseCleared = false,
+        wavesLaunched = 0,
         nextWaveAt = 0,
         enemies = {},
         enemiesFolder = enemiesFolder,
         turrets = {},
         threatCount = 0,
+        rewardGranted = false,
     }
 
     self:_spawnTurrets(stationState, root)
@@ -379,6 +528,11 @@ function StationService:_spawnStation(entry)
             if not supply.Parent then
                 return
             end
+            if not stationState.defenseCleared then
+                local wavesRemaining = self:_defenseWavesRemaining(stationState)
+                self:_setBaseStatus(stationState, string.format("Clear station raiders first. Waves left: %d", wavesRemaining))
+                return
+            end
 
             supply:Destroy()
             stationState.collected += 1
@@ -394,10 +548,7 @@ function StationService:_spawnStation(entry)
 
                 self.spawnArmedByPlayer[player] = false
             else
-                self:_setBaseStatus(
-                    stationState,
-                    string.format("Collected supplies %d/%d", stationState.collected, stationState.needed)
-                )
+                self:_setBaseStatus(stationState, string.format("Collected supplies %d/%d", stationState.collected, stationState.needed))
             end
         end)
     end
@@ -455,6 +606,23 @@ function StationService:Update(dt)
                 if stationState then
                     self:_stepStationCombat(player, entry, stationState, stepDt)
                 end
+
+                if stationState and stationState.completed and stationState.defenseCleared and not stationState.rewardGranted then
+                    stationState.rewardGranted = true
+
+                    entry.state.z += self.config.BaseStationCompletionJumpDistance
+                    if type(self.shipService.GrantWeaponCore) == "function" then
+                        self.shipService:GrantWeaponCore(player, self.config.BaseStationWeaponCoreReward)
+                    end
+
+                    self:_setBaseStatus(
+                        stationState,
+                        string.format(
+                            "Station contract complete. Warp jump +%dm and weapon core reward granted",
+                            self.config.BaseStationCompletionJumpDistance
+                        )
+                    )
+                end
             else
                 stationState = nil
                 self.stationsByPlayer[player] = nil
@@ -468,6 +636,7 @@ function StationService:Update(dt)
         if not entries[player] then
             self:_destroyStationForPlayer(player)
             self.spawnArmedByPlayer[player] = nil
+            self.nextAssistAtByPlayer[player] = nil
         end
     end
 end
