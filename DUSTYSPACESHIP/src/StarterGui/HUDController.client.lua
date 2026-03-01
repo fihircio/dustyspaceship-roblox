@@ -573,13 +573,16 @@ RunService.RenderStepped:Connect(function()
     warningLabel.Visible = false
     if phase == "Docked" then
         warningLabel.Visible = true
-        warningLabel.Text = "Collect dock parts, then press E at Launch Console"
+        warningLabel.Text = "Collect dock parts. E: Launch console, F: Weapon terminal"
+    elseif phase == "InFlight" and not weaponReady then
+        warningLabel.Visible = true
+        warningLabel.Text = "Weapon offline. Collect moving Weapon Cores. R: Emergency Re-arm"
     elseif critical then
         warningLabel.Visible = true
         if fuel / maxFuel <= hull / maxHull then
-            warningLabel.Text = "WARNING: LOW FUEL"
+            warningLabel.Text = "WARNING: LOW FUEL (R: Emergency Re-arm)"
         else
-            warningLabel.Text = "WARNING: HULL CRITICAL"
+            warningLabel.Text = "WARNING: HULL CRITICAL (R: Emergency Re-arm)"
         end
     end
 end)

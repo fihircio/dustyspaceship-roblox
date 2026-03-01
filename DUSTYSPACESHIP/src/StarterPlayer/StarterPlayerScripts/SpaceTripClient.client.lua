@@ -9,6 +9,7 @@ local camera = workspace.CurrentCamera
 local spaceTripFolder = ReplicatedStorage:WaitForChild("SpaceTrip")
 local remotes = spaceTripFolder:WaitForChild("Remotes")
 local shipInputRemote = remotes:WaitForChild("ShipInput")
+local storeActionRemote = remotes:WaitForChild("StoreAction")
 
 local input = {
     throttle = 0,
@@ -55,6 +56,13 @@ local keyMap = {
 
 UserInputService.InputBegan:Connect(function(io)
     if UserInputService:GetFocusedTextBox() then
+        return
+    end
+
+    if io.KeyCode == Enum.KeyCode.R then
+        storeActionRemote:FireServer({
+            action = "EmergencyRearmPurchase",
+        })
         return
     end
 

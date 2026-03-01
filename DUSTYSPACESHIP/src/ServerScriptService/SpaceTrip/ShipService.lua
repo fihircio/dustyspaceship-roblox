@@ -2,6 +2,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
+local MarketplaceService = game:GetService("MarketplaceService")
 local Workspace = game:GetService("Workspace")
 
 local moduleConfig = require(ReplicatedStorage:WaitForChild("SpaceTrip"):WaitForChild("ModuleConfig"))
@@ -9,6 +10,12 @@ local moduleConfig = require(ReplicatedStorage:WaitForChild("SpaceTrip"):WaitFor
 local ShipService = {}
 ShipService.__index = ShipService
 local MODEL_YAW_OFFSET = math.rad(180)
+local MAX_WEAPON_TIER = 3
+
+local MONETIZATION = {
+    WeaponLicenseGamePassId = 0, -- Set to real gamepass id to enable Robux purchase prompt.
+    EmergencyRearmProductId = 0, -- Set to real developer product id to enable Robux purchase prompt.
+}
 
 local function clampAxis(value)
     return math.clamp(value, -1, 1)
@@ -138,6 +145,59 @@ function ShipService.new(config)
     shipInputRemote.OnServerEvent:Connect(function(player, payload)
         self:_onShipInput(player, payload)
     end)
+
+    local storeActionRemote = remotesFolder:FindFirstChild("StoreAction")
+    if not storeActionRemote then
+        storeActionRemote = Instance.new("RemoteEvent")
+        storeActionRemote.Name = "StoreAction"
+        storeActionRemote.Parent = remotesFolder
+    end
+    self.storeActionRemote = storeActionRemote
+    self.lastStorePromptAt = {}
+
+    storeActionRemote.OnServerEvent:Connect(function(player, payload)
+        if type(payload) ~= "table" then
+            return
+        end
+
+        if payload.action == "EmergencyRearmPurchase" then
+            local now = os.clock()
+            local lastAt = self.lastStorePromptAt[player.UserId] or -99
+            if now - lastAt < 2.5 then
+                return
+            end
+            self.lastStorePromptAt[player.UserId] = now
+
+            if MONETIZATION.EmergencyRearmProductId > 0 then
+                MarketplaceService:PromptProductPurchase(player, MONETIZATION.EmergencyRearmProductId)
+            else
+                self:GrantEmergencyRearm(player)
+            end
+        end
+    end)
+
+    MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, gamePassId, wasPurchased)
+        if gamePassId ~= MONETIZATION.WeaponLicenseGamePassId or not wasPurchased then
+            return
+        end
+
+        self:GrantPaidWeaponTier(player)
+    end)
+
+    MarketplaceService.ProcessReceipt = function(receiptInfo)
+        local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
+        if not player then
+            return Enum.ProductPurchaseDecision.NotProcessedYet
+        end
+
+        if receiptInfo.ProductId == MONETIZATION.EmergencyRearmProductId then
+            self:GrantEmergencyRearm(player)
+            return Enum.ProductPurchaseDecision.PurchaseGranted
+        end
+
+        warn(string.format("Unhandled developer product id: %s", tostring(receiptInfo.ProductId)))
+        return Enum.ProductPurchaseDecision.PurchaseGranted
+    end
 
     Players.PlayerAdded:Connect(function(player)
         self:_spawnShipForPlayer(player)
@@ -357,6 +417,25 @@ function ShipService:_setDockMessage(entry, message)
     entry.model:SetAttribute("DockMessage", message)
 end
 
+function ShipService:_syncPaidWeaponAccess(player, entry)
+    if MONETIZATION.WeaponLicenseGamePassId <= 0 then
+        return
+    end
+
+    local target = entry or self.shipsByPlayer[player]
+    if not target then
+        return
+    end
+
+    local ok, owns = pcall(function()
+        return MarketplaceService:UserOwnsGamePassAsync(player.UserId, MONETIZATION.WeaponLicenseGamePassId)
+    end)
+
+    if ok and owns then
+        self:GrantPaidWeaponTier(player)
+    end
+end
+
 function ShipService:_setupDockMission(entry)
     if entry.missionFolder then
         entry.missionFolder:Destroy()
@@ -457,6 +536,45 @@ function ShipService:_setupDockMission(entry)
     launchPrompt.MaxActivationDistance = 12
     launchPrompt.Parent = console
 
+    local weaponTerminal = Instance.new("Part")
+    weaponTerminal.Name = "WeaponLicenseTerminal"
+    weaponTerminal.Size = Vector3.new(4, 4, 4)
+    weaponTerminal.Anchored = true
+    weaponTerminal.CanCollide = true
+    weaponTerminal.Material = Enum.Material.Metal
+    weaponTerminal.Color = Color3.fromRGB(103, 70, 41)
+    weaponTerminal.CFrame = CFrame.new(baseX + 14, baseY + 2, baseZ + 24)
+    weaponTerminal.Parent = folder
+
+    local weaponPrompt = Instance.new("ProximityPrompt")
+    weaponPrompt.Name = "WeaponPrompt"
+    weaponPrompt.ActionText = "Unlock Weapon"
+    weaponPrompt.ObjectText = "Weapon License"
+    weaponPrompt.KeyboardKeyCode = Enum.KeyCode.F
+    weaponPrompt.MaxActivationDistance = 10
+    weaponPrompt.Parent = weaponTerminal
+
+    weaponPrompt.Triggered:Connect(function(player)
+        if player ~= entry.player then
+            return
+        end
+
+        if entry.state.weaponTier >= 1 then
+            self:_setDockMessage(entry, "Weapon already unlocked.")
+            self:_syncShipAttributes(entry)
+            return
+        end
+
+        if MONETIZATION.WeaponLicenseGamePassId > 0 then
+            MarketplaceService:PromptGamePassPurchase(player, MONETIZATION.WeaponLicenseGamePassId)
+            self:_setDockMessage(entry, "Purchase prompt opened for Weapon License.")
+        else
+            self:GrantPaidWeaponTier(player)
+        end
+
+        self:_syncShipAttributes(entry)
+    end)
+
     launchPrompt.Triggered:Connect(function(player)
         if player ~= entry.player then
             return
@@ -484,7 +602,7 @@ function ShipService:_setupDockMission(entry)
         self:_syncShipAttributes(entry)
     end)
 
-    self:_setDockMessage(entry, "Collect parts around dock, then launch from console.")
+    self:_setDockMessage(entry, "Collect parts. F at weapon terminal unlocks firing. Launch from console when ready.")
 end
 
 function ShipService:_spawnShipForPlayer(player)
@@ -544,6 +662,7 @@ function ShipService:_spawnShipForPlayer(player)
 
     self.shipsByPlayer[player] = entry
 
+    self:_syncPaidWeaponAccess(player, entry)
     self:_renderShip(entry)
     self:_setupDockMission(entry)
     self:_syncShipAttributes(entry)
@@ -736,14 +855,14 @@ function ShipService:GrantWeaponCore(player, amount)
     end
 
     local state = entry.state
-    if state.weaponTier >= 3 then
+    if state.weaponTier >= MAX_WEAPON_TIER then
         return false
     end
 
     state.weaponCoreProgress += math.max(1, math.floor(amount or 1))
 
     local changed = false
-    while state.weaponTier < 3 and state.weaponCoreProgress >= 2 do
+    while state.weaponTier < MAX_WEAPON_TIER and state.weaponCoreProgress >= 2 do
         state.weaponCoreProgress -= 2
         state.weaponTier += 1
         changed = true
@@ -771,6 +890,26 @@ function ShipService:GrantPaidWeaponTier(player)
         state.weaponTier = 1
     end
     state.dockMessage = "Dock weapon license active."
+    self:_syncShipAttributes(entry)
+    return true
+end
+
+function ShipService:GrantEmergencyRearm(player)
+    local entry = self.shipsByPlayer[player]
+    if not entry then
+        return false
+    end
+
+    local state = entry.state
+    local stats = entry.modules.Stats
+    local baselineTier = state.paidWeapon and 1 or 0
+
+    state.weaponTier = math.min(MAX_WEAPON_TIER, math.max(state.weaponTier, baselineTier) + 1)
+    state.weaponCoreProgress = 0
+    state.nextShotAt = 0
+    state.shield = math.min(stats.MaxShield, state.shield + (stats.MaxShield * 0.35))
+    state.speed = math.max(state.speed, stats.BaseSpeed * 0.85)
+    self:_setDockMessage(entry, string.format("Emergency re-arm applied. Weapon tier %d.", state.weaponTier))
     self:_syncShipAttributes(entry)
     return true
 end
@@ -833,6 +972,9 @@ function ShipService:_step(dt)
             self:_checkInteractions(entry, now)
 
             if state.hull <= 0 or state.fuel <= 0 then
+                local minTierAfterRespawn = state.paidWeapon and 1 or 0
+                state.weaponTier = math.max(minTierAfterRespawn, state.weaponTier - 1)
+                state.weaponCoreProgress = 0
                 state.z = state.checkpointZ
                 state.x = 0
                 state.y = self.config.TrackY
@@ -841,6 +983,7 @@ function ShipService:_step(dt)
                 state.fuel = stats.MaxFuel * 0.8
                 state.shield = stats.MaxShield * 0.5
                 state.lastHitAt = now
+                self:_setDockMessage(entry, string.format("Respawned. Weapon tier now %d.", state.weaponTier))
             end
         end
 
