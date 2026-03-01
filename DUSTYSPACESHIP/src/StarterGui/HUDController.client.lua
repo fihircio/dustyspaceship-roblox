@@ -1,13 +1,19 @@
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
+local stationAssistRemote = ReplicatedStorage:WaitForChild("SpaceTrip"):WaitForChild("Remotes"):WaitForChild("StationAssist")
 
 local STUD_TO_KM = 0.00028
+local SMOOTH_SPEED = 12
+local COMPACT_WIDTH_BREAKPOINT = 1280
+local COMPACT_HEIGHT_BREAKPOINT = 760
 
 local hudVisible = true
+local compactModeState = "auto"
 
 local function getLocalShipModel()
     local shipsFolder = workspace:FindFirstChild("Ships")
@@ -98,6 +104,11 @@ local function createBar(parent, name, labelText, color, y)
     value.Parent = track
 
     return row
+end
+
+local function smoothTowards(current, target, dt)
+    local alpha = 1 - math.exp(-SMOOTH_SPEED * math.max(0, dt))
+    return current + ((target - current) * alpha)
 end
 
 local function createHud()
@@ -210,16 +221,63 @@ local function createHud()
 
     local missionText = Instance.new("TextLabel")
     missionText.Name = "MissionText"
-    missionText.Size = UDim2.new(1, -12, 1, -8)
-    missionText.Position = UDim2.new(0, 6, 0, 4)
+    missionText.Size = UDim2.new(1, -12, 0, 44)
+    missionText.Position = UDim2.new(0, 6, 0, 36)
     missionText.BackgroundTransparency = 1
     missionText.TextXAlignment = Enum.TextXAlignment.Left
     missionText.TextYAlignment = Enum.TextYAlignment.Top
     missionText.TextColor3 = Color3.fromRGB(220, 239, 255)
     missionText.Font = Enum.Font.GothamSemibold
-    missionText.TextSize = 14
+    missionText.TextSize = 13
     missionText.Text = "Mission"
     missionText.Parent = missionFrame
+
+    local weaponStrip = Instance.new("Frame")
+    weaponStrip.Name = "WeaponStrip"
+    weaponStrip.Size = UDim2.new(1, -12, 0, 24)
+    weaponStrip.Position = UDim2.new(0, 6, 0, 6)
+    weaponStrip.BackgroundColor3 = Color3.fromRGB(26, 36, 54)
+    weaponStrip.BackgroundTransparency = 0.12
+    weaponStrip.Parent = missionFrame
+
+    local weaponLabel = Instance.new("TextLabel")
+    weaponLabel.Name = "WeaponLabel"
+    weaponLabel.Size = UDim2.new(0, 70, 1, 0)
+    weaponLabel.Position = UDim2.new(0, 6, 0, 0)
+    weaponLabel.BackgroundTransparency = 1
+    weaponLabel.TextXAlignment = Enum.TextXAlignment.Left
+    weaponLabel.Text = "WEAPON"
+    weaponLabel.TextColor3 = Color3.fromRGB(196, 219, 244)
+    weaponLabel.Font = Enum.Font.GothamBold
+    weaponLabel.TextSize = 12
+    weaponLabel.Parent = weaponStrip
+
+    local weaponState = Instance.new("TextLabel")
+    weaponState.Name = "WeaponState"
+    weaponState.Size = UDim2.new(1, -80, 1, 0)
+    weaponState.Position = UDim2.new(0, 74, 0, 0)
+    weaponState.BackgroundTransparency = 1
+    weaponState.TextXAlignment = Enum.TextXAlignment.Right
+    weaponState.Text = "T0 OFFLINE"
+    weaponState.TextColor3 = Color3.fromRGB(255, 223, 130)
+    weaponState.Font = Enum.Font.GothamBold
+    weaponState.TextSize = 12
+    weaponState.Parent = weaponStrip
+
+    local weaponCoreTrack = Instance.new("Frame")
+    weaponCoreTrack.Name = "WeaponCoreTrack"
+    weaponCoreTrack.Size = UDim2.new(1, -12, 0, 4)
+    weaponCoreTrack.Position = UDim2.new(0, 6, 0, 31)
+    weaponCoreTrack.BackgroundColor3 = Color3.fromRGB(26, 36, 54)
+    weaponCoreTrack.BorderSizePixel = 0
+    weaponCoreTrack.Parent = missionFrame
+
+    local weaponCoreFill = Instance.new("Frame")
+    weaponCoreFill.Name = "WeaponCoreFill"
+    weaponCoreFill.Size = UDim2.new(0, 0, 1, 0)
+    weaponCoreFill.BackgroundColor3 = Color3.fromRGB(255, 223, 130)
+    weaponCoreFill.BorderSizePixel = 0
+    weaponCoreFill.Parent = weaponCoreTrack
 
     local metaFrame = Instance.new("Frame")
     metaFrame.Name = "Meta"
@@ -267,19 +325,65 @@ local function createHud()
     createKeyBadge(controlsFrame, "Q/E", "Altitude", 8, 94)
     createKeyBadge(controlsFrame, "SPACE", "Brake", 8, 124)
     createKeyBadge(controlsFrame, "SHIFT", "Boost", 8, 154)
-    createKeyBadge(controlsFrame, "X", "Hide HUD", 8, 184)
+    createKeyBadge(controlsFrame, "H", "Hide HUD", 8, 184)
+    createKeyBadge(controlsFrame, "C", "HUD Mode", 8, 214)
+
+    local assistFrame = Instance.new("Frame")
+    assistFrame.Name = "Assist"
+    assistFrame.Size = UDim2.new(0, 300, 0, 84)
+    assistFrame.Position = UDim2.new(0, 14, 0, 230)
+    assistFrame.BackgroundColor3 = Color3.fromRGB(12, 24, 42)
+    assistFrame.BackgroundTransparency = 0.08
+    assistFrame.Parent = panel
+
+    local recallButton = Instance.new("TextButton")
+    recallButton.Name = "RecallButton"
+    recallButton.Size = UDim2.new(0, 138, 0, 34)
+    recallButton.Position = UDim2.new(0, 8, 0, 8)
+    recallButton.BackgroundColor3 = Color3.fromRGB(31, 67, 107)
+    recallButton.BackgroundTransparency = 0.1
+    recallButton.TextColor3 = Color3.fromRGB(229, 242, 255)
+    recallButton.Text = "Recall Station"
+    recallButton.TextSize = 14
+    recallButton.Font = Enum.Font.GothamBold
+    recallButton.Parent = assistFrame
+
+    local towButton = Instance.new("TextButton")
+    towButton.Name = "TowButton"
+    towButton.Size = UDim2.new(0, 138, 0, 34)
+    towButton.Position = UDim2.new(0, 154, 0, 8)
+    towButton.BackgroundColor3 = Color3.fromRGB(84, 74, 33)
+    towButton.BackgroundTransparency = 0.1
+    towButton.TextColor3 = Color3.fromRGB(255, 240, 205)
+    towButton.Text = "Emergency Tow"
+    towButton.TextSize = 14
+    towButton.Font = Enum.Font.GothamBold
+    towButton.Parent = assistFrame
+
+    local assistHint = Instance.new("TextLabel")
+    assistHint.Name = "AssistHint"
+    assistHint.Size = UDim2.new(1, -12, 0, 30)
+    assistHint.Position = UDim2.new(0, 6, 0, 46)
+    assistHint.BackgroundTransparency = 1
+    assistHint.TextXAlignment = Enum.TextXAlignment.Left
+    assistHint.TextColor3 = Color3.fromRGB(195, 219, 242)
+    assistHint.Font = Enum.Font.GothamSemibold
+    assistHint.TextSize = 12
+    assistHint.Text = "Use assist if station is missed"
+    assistHint.Parent = assistFrame
 
     local warning = Instance.new("TextLabel")
     warning.Name = "Warning"
-    warning.Size = UDim2.new(0, 560, 0, 34)
-    warning.Position = UDim2.new(0.5, -280, 0, 340)
+    warning.Size = UDim2.new(0, 700, 0, 34)
+    warning.Position = UDim2.new(0.5, -350, 0, 12)
     warning.BackgroundColor3 = Color3.fromRGB(85, 26, 26)
     warning.BackgroundTransparency = 0.2
     warning.TextColor3 = Color3.fromRGB(255, 219, 109)
     warning.Text = ""
     warning.Visible = false
     warning.Font = Enum.Font.GothamBlack
-    warning.TextSize = 20
+    warning.TextSize = 18
+    warning.ZIndex = 20
     warning.Parent = gui
 
     return gui
@@ -296,8 +400,79 @@ local statusBars = panel:WaitForChild("StatusBars")
 local hullBar = statusBars:WaitForChild("HullBar")
 local shieldBar = statusBars:WaitForChild("ShieldBar")
 local fuelBar = statusBars:WaitForChild("FuelBar")
-local missionText = panel:WaitForChild("Mission"):WaitForChild("MissionText")
+local titleLabel = panel:WaitForChild("Title")
+local controlsFrame = panel:WaitForChild("Controls")
+local controlsTitle = controlsFrame:WaitForChild("ControlsTitle")
+local assistFrame = panel:WaitForChild("Assist")
+local recallButton = assistFrame:WaitForChild("RecallButton")
+local towButton = assistFrame:WaitForChild("TowButton")
+local assistHint = assistFrame:WaitForChild("AssistHint")
+local missionFrame = panel:WaitForChild("Mission")
+local missionText = missionFrame:WaitForChild("MissionText")
+local weaponStrip = missionFrame:WaitForChild("WeaponStrip")
+local weaponStateText = weaponStrip:WaitForChild("WeaponState")
+local weaponCoreFill = missionFrame:WaitForChild("WeaponCoreTrack"):WaitForChild("WeaponCoreFill")
 local metaText = panel:WaitForChild("Meta"):WaitForChild("MetaText")
+
+local displayedSpeedRatio = 0
+local displayedHullRatio = 0
+local displayedShieldRatio = 0
+local displayedFuelRatio = 0
+local displayedWeaponCoreRatio = 0
+local displayedWeaponColor = Color3.fromRGB(255, 223, 130)
+local compactApplied = nil
+
+local function getAutoCompact()
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return false
+    end
+    local viewport = camera.ViewportSize
+    return viewport.X < COMPACT_WIDTH_BREAKPOINT or viewport.Y < COMPACT_HEIGHT_BREAKPOINT
+end
+
+local function isCompactMode()
+    if compactModeState == "compact" then
+        return true
+    end
+    if compactModeState == "full" then
+        return false
+    end
+    return getAutoCompact()
+end
+
+local function applyCompactHudLayout(compact)
+    if compactApplied == compact then
+        return
+    end
+    compactApplied = compact
+
+    if compact then
+        panel.Size = UDim2.new(0, 740, 0, 280)
+        warningLabel.Size = UDim2.new(0, 520, 0, 30)
+        warningLabel.Position = UDim2.new(0.5, -260, 0, 8)
+        speedValue.TextSize = 34
+        missionText.TextSize = 11
+        metaText.TextSize = 11
+        controlsTitle.TextSize = 12
+    else
+        panel.Size = UDim2.new(0, 900, 0, 320)
+        warningLabel.Size = UDim2.new(0, 700, 0, 34)
+        warningLabel.Position = UDim2.new(0.5, -350, 0, 12)
+        speedValue.TextSize = 42
+        missionText.TextSize = 13
+        metaText.TextSize = 13
+        controlsTitle.TextSize = 14
+    end
+
+    if compactModeState == "auto" then
+        titleLabel.Text = compact and "SHIP COMMAND [AUTO-COMPACT]" or "SHIP COMMAND [AUTO-FULL]"
+    elseif compactModeState == "compact" then
+        titleLabel.Text = "SHIP COMMAND [COMPACT]"
+    else
+        titleLabel.Text = "SHIP COMMAND [FULL]"
+    end
+end
 
 local function createCockpitHud()
     local existing = playerGui:FindFirstChild("ShipCockpitHUD")
@@ -450,9 +625,8 @@ local function suppressLegacyHud()
     end
 end
 
-local function setBar(barRow, value, maxValue)
+local function setBar(barRow, ratio, value, maxValue)
     local safeMax = math.max(1, maxValue)
-    local ratio = math.clamp(value / safeMax, 0, 1)
     barRow.Track.Fill.Size = UDim2.new(ratio, 0, 1, 0)
     barRow.Track.Value.Text = string.format("%d/%d", math.floor(value + 0.5), math.floor(safeMax + 0.5))
 end
@@ -467,6 +641,14 @@ openButton.Activated:Connect(function()
     setHudVisibility(true)
 end)
 
+recallButton.Activated:Connect(function()
+    stationAssistRemote:FireServer("RecallStation")
+end)
+
+towButton.Activated:Connect(function()
+    stationAssistRemote:FireServer("TowToStation")
+end)
+
 task.spawn(function()
     while true do
         suppressLegacyHud()
@@ -474,7 +656,9 @@ task.spawn(function()
     end
 end)
 
-RunService.RenderStepped:Connect(function()
+RunService.RenderStepped:Connect(function(dt)
+    applyCompactHudLayout(isCompactMode())
+
     local ship = getLocalShipModel()
     local root = ship and ship.PrimaryPart
     if not root then
@@ -515,32 +699,52 @@ RunService.RenderStepped:Connect(function()
     local stationSuppliesCollected = ship:GetAttribute("BaseStationSuppliesCollected") or 0
     local stationSuppliesNeeded = ship:GetAttribute("BaseStationSuppliesNeeded") or 0
     local stationThreats = ship:GetAttribute("BaseStationThreats") or 0
+    local stationAssistReady = ship:GetAttribute("StationAssistReady") == true
+    local stationAssistCooldown = ship:GetAttribute("StationAssistCooldown") or 0
 
     local distanceKm = math.max(0, distanceStuds * STUD_TO_KM)
     local checkpointKm = math.max(0, checkpointStuds * STUD_TO_KM)
     local stationDistanceKm = math.max(0, stationDistanceStuds * STUD_TO_KM)
 
+    local speedRatio = math.clamp(speed / 300, 0, 1)
+    local hullRatio = math.clamp(hull / maxHull, 0, 1)
+    local shieldRatio = math.clamp(shield / maxShield, 0, 1)
+    local fuelRatio = math.clamp(fuel / maxFuel, 0, 1)
+    local weaponCoreRatio = math.clamp(weaponCoreProgress / 2, 0, 1)
+
+    displayedSpeedRatio = smoothTowards(displayedSpeedRatio, speedRatio, dt)
+    displayedHullRatio = smoothTowards(displayedHullRatio, hullRatio, dt)
+    displayedShieldRatio = smoothTowards(displayedShieldRatio, shieldRatio, dt)
+    displayedFuelRatio = smoothTowards(displayedFuelRatio, fuelRatio, dt)
+    displayedWeaponCoreRatio = smoothTowards(displayedWeaponCoreRatio, weaponCoreRatio, dt)
+
     speedValue.Text = string.format("%03d", math.floor(speed + 0.5))
-    speedFill.Size = UDim2.new(math.clamp(speed / 300, 0, 1), 0, 1, 0)
+    speedFill.Size = UDim2.new(displayedSpeedRatio, 0, 1, 0)
 
-    setBar(hullBar, hull, maxHull)
-    setBar(shieldBar, shield, maxShield)
-    setBar(fuelBar, fuel, maxFuel)
+    setBar(hullBar, displayedHullRatio, hull, maxHull)
+    setBar(shieldBar, displayedShieldRatio, shield, maxShield)
+    setBar(fuelBar, displayedFuelRatio, fuel, maxFuel)
 
-    missionText.Text = string.format(
-        "Phase: %s\nPiloting: %s\nParts: %d/%d\nLaunch: %s\nWeapon: T%d (%s) Core %d/2\nStation Supplies: %d/%d\n%s",
-        tostring(phase),
-        isPiloting and "YES" or "NO",
-        math.floor(itemsCollected + 0.5),
-        math.floor(itemsRequired + 0.5),
-        launchReady and "READY" or "NOT READY",
-        math.floor(weaponTier + 0.5),
-        weaponReady and "ONLINE" or "OFFLINE",
-        math.floor(weaponCoreProgress + 0.5),
-        math.floor(stationSuppliesCollected + 0.5),
-        math.floor(stationSuppliesNeeded + 0.5),
-        tostring(dockMessage)
-    )
+    weaponCoreFill.Size = UDim2.new(displayedWeaponCoreRatio, 0, 1, 0)
+    local targetWeaponColor
+    if weaponReady then
+        weaponStateText.Text = string.format("T%d ONLINE  |  CORE %d/2", math.floor(weaponTier + 0.5), math.floor(weaponCoreProgress + 0.5))
+        targetWeaponColor = Color3.fromRGB(145, 255, 190)
+    else
+        weaponStateText.Text = string.format("T%d OFFLINE  |  CORE %d/2", math.floor(weaponTier + 0.5), math.floor(weaponCoreProgress + 0.5))
+        targetWeaponColor = Color3.fromRGB(255, 223, 130)
+    end
+    displayedWeaponColor = displayedWeaponColor:Lerp(targetWeaponColor, 1 - math.exp(-10 * math.max(0, dt)))
+    weaponStateText.TextColor3 = displayedWeaponColor
+    weaponCoreFill.BackgroundColor3 = displayedWeaponColor
+
+    local objectiveText = string.format("OBJECTIVE: Parts %d/%d  |  Supplies %d/%d", math.floor(itemsCollected + 0.5), math.floor(itemsRequired + 0.5), math.floor(stationSuppliesCollected + 0.5), math.floor(stationSuppliesNeeded + 0.5))
+    local statusText = string.format("STATUS: %s  |  Launch %s  |  Pilot %s", tostring(phase), launchReady and "READY" or "NOT READY", isPiloting and "YES" or "NO")
+    local dockText = tostring(dockMessage)
+    if dockText == "" then
+        dockText = "Awaiting command input."
+    end
+    missionText.Text = string.format("%s\n%s\n%s", objectiveText, statusText, dockText)
 
     metaText.Text = string.format(
         "Distance: %.2f km\nCheckpoint: %.2f km\nBiome: %s\nEvent: %s\nStation: %s (%.2f km)\nThreats: %d\nStatus: %s\n\nEngine: %s\nHull: %s\nShield: %s\nCargo: %s",
@@ -570,21 +774,75 @@ RunService.RenderStepped:Connect(function()
         hullPct
     )
 
-    warningLabel.Visible = false
-    if phase == "Docked" then
-        warningLabel.Visible = true
-        warningLabel.Text = "Collect dock parts. E: Launch console, F: Weapon terminal"
-    elseif phase == "InFlight" and not weaponReady then
-        warningLabel.Visible = true
-        warningLabel.Text = "Weapon offline. Collect moving Weapon Cores. R: Emergency Re-arm"
-    elseif critical then
-        warningLabel.Visible = true
-        if fuel / maxFuel <= hull / maxHull then
-            warningLabel.Text = "WARNING: LOW FUEL (R: Emergency Re-arm)"
-        else
-            warningLabel.Text = "WARNING: HULL CRITICAL (R: Emergency Re-arm)"
-        end
+    local inFlight = phase == "InFlight"
+    local hasMissedStation = stationActive and stationDistanceStuds < -8
+    local lowFuel = (fuel / maxFuel) <= 0.45
+    assistFrame.Visible = inFlight
+    recallButton.Visible = inFlight
+    towButton.Visible = inFlight
+
+    if stationAssistReady then
+        recallButton.Text = "Recall Station"
+        towButton.Text = "Emergency Tow"
+        recallButton.AutoButtonColor = true
+        towButton.AutoButtonColor = true
+    else
+        local cooldownText = string.format("Cooldown %ds", math.ceil(stationAssistCooldown))
+        recallButton.Text = cooldownText
+        towButton.Text = cooldownText
+        recallButton.AutoButtonColor = false
+        towButton.AutoButtonColor = false
     end
+
+    if hasMissedStation then
+        assistHint.Text = "You passed station. Tap Recall to spawn one ahead."
+    elseif lowFuel then
+        assistHint.Text = "Low fuel: Emergency Tow moves ship near station."
+    else
+        assistHint.Text = "Assist tools available if station is missed."
+    end
+
+    local warningPriority = 0
+    local warningText = ""
+    local warningTextColor = Color3.fromRGB(255, 219, 109)
+    local warningBgColor = Color3.fromRGB(85, 26, 26)
+    local warningBgTransparency = 0.2
+
+    if critical then
+        warningPriority = 4
+        if fuel / maxFuel <= hull / maxHull then
+            warningText = "CRITICAL: LOW FUEL (R: Emergency Re-arm)"
+        else
+            warningText = "CRITICAL: HULL BREACH RISK (R: Emergency Re-arm)"
+        end
+        warningTextColor = Color3.fromRGB(255, 215, 215)
+        warningBgColor = Color3.fromRGB(128, 32, 32)
+        warningBgTransparency = 0.1
+    elseif phase == "InFlight" and not weaponReady then
+        warningPriority = 3
+        warningText = "Weapon offline. Collect moving Weapon Cores. R: Emergency Re-arm"
+        warningTextColor = Color3.fromRGB(255, 236, 176)
+        warningBgColor = Color3.fromRGB(112, 70, 20)
+        warningBgTransparency = 0.14
+    elseif hasMissedStation then
+        warningPriority = 2
+        warningText = "Station missed. Use Recall Station to spawn a new stop ahead."
+        warningTextColor = Color3.fromRGB(214, 238, 255)
+        warningBgColor = Color3.fromRGB(24, 54, 90)
+        warningBgTransparency = 0.14
+    elseif phase == "Docked" then
+        warningPriority = 1
+        warningText = "Collect dock parts. E: Launch console, F: Weapon terminal"
+        warningTextColor = Color3.fromRGB(220, 239, 255)
+        warningBgColor = Color3.fromRGB(22, 45, 76)
+        warningBgTransparency = 0.2
+    end
+
+    warningLabel.Visible = warningPriority > 0
+    warningLabel.Text = warningText
+    warningLabel.TextColor3 = warningTextColor
+    warningLabel.BackgroundColor3 = warningBgColor
+    warningLabel.BackgroundTransparency = warningBgTransparency
 end)
 
 UserInputService.InputBegan:Connect(function(io)
@@ -593,5 +851,14 @@ UserInputService.InputBegan:Connect(function(io)
     end
     if io.KeyCode == Enum.KeyCode.H then
         setHudVisibility(not hudVisible)
+    elseif io.KeyCode == Enum.KeyCode.C then
+        if compactModeState == "auto" then
+            compactModeState = "compact"
+        elseif compactModeState == "compact" then
+            compactModeState = "full"
+        else
+            compactModeState = "auto"
+        end
+        applyCompactHudLayout(isCompactMode())
     end
 end)
